@@ -1,14 +1,12 @@
 from pathlib import Path
 from blocks.lipsync_block import LibSyncBlock
 from blocks.preprocessing_block import PreProcessingBlock
-from blocks.postprocessing_block import PostProcessingBlock
-from blocks.frame_interpolation_block import FrameIntrpolationBlock
 from projectmanager import ProjectManager
 import time 
 import torch 
 from pathlib import Path
 
-class App:
+class StreamingLipsyncApp:
     def __init__(self, 
                 project_manager,
                 ):
@@ -26,60 +24,45 @@ class App:
                                           self.project_manager.detector_path,
                                           self.project_manager.ref_video_path, 
                                           self.project_manager.saved_ref_video_data_path,
-                                          self.project_manager.vae_cache_path,  # NEW: Pass VAE cache path
+                                          self.project_manager.vae_cache_path,  
                                           self.project_manager.device, 
-                                          self.project_manager.seed
-                                          )
-        self.postprocessing_block = PostProcessingBlock()
-        self.first_silent_frame, self.last_silent_frame = self.preprocessing_block.get_first_last_frames(self.project_manager.silent_video_path)
-        
-        # Add to main.py or App.__init__:
+                                          self.project_manager.seed)
+
         
         torch.backends.cudnn.benchmark = True  # Optimize for fixed input sizes
         torch.backends.cuda.matmul.allow_tf32 = True  # Use TensorFloat-32
         
-    def cleanup(self):
-        for dir in [self.project_manager.results_dir, self.project_manager.intermediate_videos_dir, self.project_manager.tmp_dir]:
-            self.project_manager.clean_dir(dir)
-        
-    def run(self, 
-            ):
 
-        s_time = time.time()
+    def run(self, streaming_mode=True):
 
-        self.lipsync_block.execute(
+        # Execute with streaming enabled
+        latest_frames = self.lipsync_block.execute(
             audio_path=self.project_manager.audio_path,
             video_out_path=self.project_manager.results_dir / "output.mp4",
             tmp_audio_path=self.project_manager.tmp_dir / "modified_audio.wav", 
-            guidance_scale=self.project_manager.guidance_scale
-
+            guidance_scale=self.project_manager.guidance_scale,
+            streaming_mode=streaming_mode,  # NEW
         )
-        e_time = time.time()
-        print("lipsyncblock",e_time-s_time)
+
+        print(f"Latest batch contains {len(latest_frames)} frames")
+    
+        return latest_frames  # NEW: Return batches if needed
+
 
 if __name__ == "__main__":
     
     base_dir=Path('.')
     models_dir = Path('../checkpoints/')    
     project_manager = ProjectManager(base_dir, models_dir)
-    lipsync_app = App(project_manager)
-    audio_path = "/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/first_700ms.wav"
-    save_path = "./data/results/"
-    backgrounds = ['night']
+    # here initalize all models once 
+    
+    stream_lipsync_app= StreamingLipsyncApp(project_manager) 
+    audio_path = "/home/administrator/disk2/alaa/RT_LaSync/test_data/audios/021.wav"
     project_manager.set_audio_path(audio_path)
-    project_manager.set_save_path(save_path)
-    project_manager.set_background_paths(backgrounds)
-    # time_rec = []
-    # for i in range(5):
-    s_time = time.time()
-    lipsync_app.run()    
-    e_time = time.time()
-    t = e_time-s_time
-    print(t)
-        # time_rec.append(t)
+    # the fun you call 
+    streaming_batch = stream_lipsync_app.run() 
+    # print(streaming_batch)
 
-    # print (time_rec)
-        
 
 
 

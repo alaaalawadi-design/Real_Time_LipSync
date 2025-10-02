@@ -140,9 +140,11 @@ class LibSyncBlock:
             audio_path, 
             video_out_path, 
             tmp_audio_path,
-            guidance_scale=1.0
+            guidance_scale,
+            streaming_mode=True,  # NEW
             ):
-        first_frame, last_frame = self.pipeline(
+        
+        first_frame, last_frame ,current_batch  = self.pipeline(
             audio_path=audio_path,
             tmp_audio_path=tmp_audio_path, 
             video_out_path=video_out_path,
@@ -152,11 +154,14 @@ class LibSyncBlock:
             weight_dtype=torch.float16,
             width=self.config.data.resolution,
             height=self.config.data.resolution,
-
+            streaming_mode=streaming_mode,  # NEW
 
         )
         self.set_first_gen_frame(first_frame)
         self.set_last_gen_frame(last_frame)
+
+        return current_batch  # Returns only the last 16 frames
+
 
     def set_first_gen_frame(self, first_frame):
         self.first_frame = first_frame

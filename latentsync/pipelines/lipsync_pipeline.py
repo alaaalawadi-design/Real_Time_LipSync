@@ -902,7 +902,6 @@ class LipsyncPipeline(DiffusionPipeline):
         audio_path: str,
         tmp_audio_path: str,
         video_out_path: str,
-        # video_mask_path: str = None,
         num_frames: int = 16,
         video_fps: int = 25,
         audio_sample_rate: int = 16000,
@@ -915,12 +914,12 @@ class LipsyncPipeline(DiffusionPipeline):
         generator: Optional[Union[torch.Generator, List[torch.Generator]]] = None,
         callback: Optional[Callable[[int, int, torch.FloatTensor], None]] = None,
         callback_steps: Optional[int] = 1,
+
+        streaming_mode: bool = True,  # NEW: Enable streaming
+
     ):
-        # print(f" SCHEDULER: {type(self.scheduler).__name__} | STEPS: {num_inference_steps} | GUIDANCE: {guidance_scale}")
 
          
-
-        # starttime = time.time()
 
         self.unet.eval()
         check_ffmpeg_installed()
@@ -955,12 +954,14 @@ class LipsyncPipeline(DiffusionPipeline):
         do_cfg = guidance_scale > 1.0
 
         # 3) Scheduler
+        
         self.scheduler.set_timesteps(num_inference_steps, device=device)
         timesteps = self.scheduler.timesteps
         extra_step_kwargs = self.prepare_extra_step_kwargs(generator, eta)
         self.video_fps = video_fps
 
         # 4) Audio features → chunks
+        
         if self.unet.add_audio_layer:
             whisper_feature = self.audio_encoder.audio2feat(audio_samples)
             whisper_chunks = self.audio_encoder.feature2chunks(feature_array=whisper_feature, fps=video_fps)
@@ -970,6 +971,8 @@ class LipsyncPipeline(DiffusionPipeline):
             total_frames = num_frames
 
         # 5) Latents for the whole stream (we’ll slice per chunk)
+        
+        
         num_channels_latents = self.vae.config.latent_channels
         all_latents = self.prepare_latents(
             batch_size,
@@ -983,10 +986,12 @@ class LipsyncPipeline(DiffusionPipeline):
         )
 
         # Ref video bounds (used by cache)
+        
         self.set_ref_video_data(start=self.frame_pointer, end=total_frames + self.frame_pointer)
         self.set_pointer(self.frame_pointer + total_frames - 5)
 
         # 6) VAE cache (global, but we’ll request per-chunk views)
+       
         if self.vae_cache_data is None:
             self.vae_cache_data = self.load_vae_cache()
             if self.vae_cache_data is None:
@@ -995,6 +1000,7 @@ class LipsyncPipeline(DiffusionPipeline):
                 )
 
         # Preprocessing audio phase 
+        
         print(" Preprocessing audio embeddings...")
 
         num_inferences = math.ceil(total_frames / num_frames)
@@ -1023,114 +1029,99 @@ class LipsyncPipeline(DiffusionPipeline):
                 audio_embeds = None
             all_audio_embeds.append(audio_embeds)
 
+        # NEW: Setup streaming output directory
+      
 
-        print("✨ Starting pure diffusion inference...")
-        synced_video_frames = []
-        num_warmup_steps = len(timesteps) - num_inference_steps * self.scheduler.order
-        # === Process chunk-by-chunk (safe on VRAM), FP16 autocast ===
         
-        for i in tqdm.tqdm(range(num_inferences), desc="Pure diffusion inference..."):
+        print("✨ Starting streaming inference (rolling buffer mode)...")
+        
+        # NEW: Storage for streaming output
+        # streaming_frame_batches = []  # List to accumulate frame batches
+        current_frame_batch = None
+
+        all_boxes = []
+        all_affine_matrices = []
+        
+        # batch_counter = 0
+        
+        num_warmup_steps = len(timesteps) - num_inference_steps * self.scheduler.order
+        
+        # === MODIFIED: Process and stream each chunk immediately ===
+        for i in tqdm.tqdm(range(num_inferences), desc="Streaming diffusion + restoration..."):
             start_idx = i * num_frames
             end_idx = min(start_idx + num_frames, total_frames)
             cur_len = end_idx - start_idx
-            # Per-chunk VAE tensors (already aligned to this window)
-            pixel_values, mask_latents, masked_image_latents, image_latents, masks, boxes, affine_matrices = self.get_vae_data_for_frames(
-                start_idx, end_idx, num_frames, device
-            )
-
-
-    # Store the geometry data for this chunk
-            if i == 0:
-                all_boxes = boxes[:cur_len]
-                all_affine_matrices = affine_matrices[:cur_len]
-            else:
-                all_boxes = np.concatenate([all_boxes, boxes[:cur_len]], axis=0)
-                all_affine_matrices = np.concatenate([all_affine_matrices, affine_matrices[:cur_len]], axis=0)
-
-
-
-            # Per-chunk latents
-            latents = all_latents[:, :, start_idx:end_idx]  # [B,C,cur_len,H,W]
             
-            # Pad latents to match num_frames (same logic as VAE tensors)
+            # Get VAE data for this chunk
+            pixel_values, mask_latents, masked_image_latents, image_latents, masks, boxes, affine_matrices = \
+                self.get_vae_data_for_frames(start_idx, end_idx, num_frames, device)
+            
+            # Store geometry data
+            all_boxes.append(boxes[:cur_len])
+            all_affine_matrices.append(affine_matrices[:cur_len])
+            
+            # Per-chunk latents
+            latents = all_latents[:, :, start_idx:end_idx]
+            
+            # Pad if needed
             if cur_len < num_frames:
                 padding_needed = num_frames - cur_len
-                last_latent = latents[:, :, -1:, :, :]  # [B,C,1,H,W]
-                padding_latents = last_latent.repeat(1, 1, padding_needed, 1, 1)  # [B,C,padding_needed,H,W]
-                latents = torch.cat([latents, padding_latents], dim=2)  # [B,C,num_frames,H,W]
-
+                last_latent = latents[:, :, -1:, :, :]
+                padding_latents = last_latent.repeat(1, 1, padding_needed, 1, 1)
+                latents = torch.cat([latents, padding_latents], dim=2)
             
             audio_embeds = all_audio_embeds[i]
             
-            
-            # this the denoising loop 
-            with self.progress_bar(total=num_inference_steps) as progress_bar, torch.autocast("cuda", dtype=torch.float16):
+            # === Denoising loop for this chunk ===
+            with self.progress_bar(total=num_inference_steps) as progress_bar, \
+                torch.autocast("cuda", dtype=torch.float16):
                 for j, t in enumerate(timesteps):
                     latent_in = torch.cat([latents] * 2, dim=0) if do_cfg else latents
                     latent_in = self.scheduler.scale_model_input(latent_in, t)
-
-                    #now both latents and conditioning have same frame dimension
-                  
                     latent_in = torch.cat([latent_in, mask_latents, masked_image_latents, image_latents], dim=1)
-
-                    # UNet forward
+                    
                     noise_pred = self.unet(latent_in, t, encoder_hidden_states=audio_embeds).sample
-
-                    # CFG
+                    
                     if do_cfg:
                         half = noise_pred.shape[0] // 2
                         noise_uncond, noise_text = noise_pred[:half], noise_pred[half:]
                         noise_pred = noise_uncond + guidance_scale * (noise_text - noise_uncond)
-
-                    # Scheduler step (updates this chunk’s latents)
+                    
                     latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs).prev_sample
-
-
+                    
                     if j == len(timesteps) - 1 or ((j + 1) > num_warmup_steps and (j + 1) % self.scheduler.order == 0):
                         progress_bar.update()
                         if callback is not None and j % callback_steps == 0:
                             callback(j, t, latents)
-
-            # Decode this chunk
+            
+            # === NEW: Immediate decode & restore for this batch ===
             decoded = self.decode_latents(latents)
             decoded = self.paste_surrounding_pixels_back(decoded, pixel_values, 1 - masks, device, weight_dtype)
-
-            # Trim any pad back to cur_len before appending
+            
+            # Trim padding
             if cur_len < num_frames:
                 decoded = decoded[:cur_len]
-            synced_video_frames.append(decoded)
-
-
-        # === Final stitching & restoration ===
-        synced_video_frames = torch.cat(synced_video_frames, dim=0)
-        # restoration_start = time.time()
-
-        # synced_video_frames is already a single tensor 
-        synced_video_frames = self.restore_video(
-            synced_video_frames,  
-            self.original_video_frames, 
-            all_boxes,  
-            all_affine_matrices 
-        )
-
-
-
-        # === Write output ===
-
-
-        temp_dir = os.path.dirname(tmp_audio_path)
-        write_video(os.path.join(temp_dir, "video.mp4"), synced_video_frames[5:], fps=video_fps)
-        cmd = f"ffmpeg -y -loglevel error -nostdin -i {os.path.join(temp_dir, 'video.mp4')} -i {tmp_audio_path} -c:v libx264 -c:a aac -q:v 0 -q:a 0 {video_out_path}"
-        subprocess.run(cmd, shell=True)
-
-        return synced_video_frames[5, :, :, :], synced_video_frames[-1, :, :, :]
-
-
-
-
-
-
-
+            
+            # === NEW: Restore this batch immediately ===
+            chunk_original_frames = self.original_video_frames[start_idx:end_idx]
+            restored_frames = self.restore_video(
+                decoded,
+                chunk_original_frames,
+                boxes[:cur_len],
+                affine_matrices[:cur_len]
+            )
+            
+            current_frame_batch = restored_frames
+            # print(f"✅ Batch {i}: Generated frames {start_idx}-{end_idx-1} (rolling buffer updated)")
+            
+            # Optional: Clear CUDA cache after each batch to prevent OOM
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        # return current_frame_batch
+        # Return only the last batch and frame info
+        return current_frame_batch[5] if len(current_frame_batch) > 5 else current_frame_batch[0], \
+            current_frame_batch[-1], \
+            current_frame_batch  # 
 
 
     def prepare_ref_video(self, video_path, saved_video_data_path):

@@ -36,3 +36,9 @@ env/
 *.wav
 *.mp3
 *.zip
+# Results and temporary files
+data/results/
+data/tmp/
+*.part
+streaming_frames/
+**/streaming_frames/
