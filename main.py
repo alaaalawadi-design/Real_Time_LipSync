@@ -5,7 +5,9 @@ from projectmanager import ProjectManager
 import time 
 import torch 
 from pathlib import Path
-
+import cv2 
+from pydub import AudioSegment
+import numpy as np
 class StreamingLipsyncApp:
     def __init__(self, 
                 project_manager,
@@ -33,36 +35,73 @@ class StreamingLipsyncApp:
         torch.backends.cuda.matmul.allow_tf32 = True  # Use TensorFloat-32
         
 
-    def run(self, streaming_mode=True):
+    def run(self, audio_segment, streaming_mode=True):
 
-        # Execute with streaming enabled
-        latest_frames = self.lipsync_block.execute(
-            audio_path=self.project_manager.audio_path,
+        frames_generator = self.lipsync_block.execute(
+            audio=audio_segment,
             video_out_path=self.project_manager.results_dir / "output.mp4",
             tmp_audio_path=self.project_manager.tmp_dir / "modified_audio.wav", 
             guidance_scale=self.project_manager.guidance_scale,
             streaming_mode=streaming_mode,  
         )
-
-        print(f"Latest batch contains {len(latest_frames)} frames")
+        return frames_generator
     
-        return latest_frames  # NEW: Return batches if needed
+
+    def numpy_to_audiosegment(self , audio_np, sample_rate=16000):
+        if audio_np.dtype != np.int16:
+            audio_np = (audio_np * 32767).astype(np.int16)
+        return AudioSegment(
+            audio_np.tobytes(), 
+            frame_rate=sample_rate,
+            sample_width=2,   # 16-bit PCM
+            channels=1
+        )
 
 
-if __name__ == "__main__":
+# if __name__ == "__main__":
     
-    base_dir=Path('.')
-    models_dir = Path('../checkpoints/')    
-    project_manager = ProjectManager(base_dir, models_dir)
-    # here initalize all models once 
-    
-    stream_lipsync_app= StreamingLipsyncApp(project_manager) 
-    audio_path = "/home/administrator/disk2/alaa/RT_LaSync/test_data/audios/021.wav"
-    project_manager.set_audio_path(audio_path)
-    # the fun you call 
-    streaming_batch = stream_lipsync_app.run() 
-    # print(streaming_batch)
+#     base_dir=Path('.')
+#     models_dir = Path('../checkpoints/')    
+#     project_manager = ProjectManager(base_dir, models_dir)
+#     # here initalize all models once 
+#     stream_lipsync_app= StreamingLipsyncApp(project_manager) 
 
+#     audio = np.load('/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/tts_output.npy')
+#     # print(audio.shape)
+#     audio_segment = stream_lipsync_app.numpy_to_audiosegment(audio, sample_rate=24000)
+#     # audio_segment.export('./data/tmp/audio.wav', format="wav")
+
+#     # project_manager.set_audio_path(audio_path)
+#     # the fun you call 
+#     frames_generator = stream_lipsync_app.run(audio_segment)
+#     # 
+#     # Collect all frames in ONE loop (generators can only be consumed once)
+#     all_frames = []
+#     for frame_batch in frames_generator:
+#         print(frame_batch.shape)
+#         all_frames.append(frame_batch)
+    
+#     # Concatenate all batches
+#     video_frames = np.concatenate(all_frames, axis=0)
+#     print(f"Total frames concatenated: {video_frames.shape}")
+    
+#     # Save as video
+#     output_path = "output_video.mp4"
+#     fps = 25
+#     height, width = video_frames.shape[1:3]
+    
+#     # Initialize video writer
+#     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+#     video_writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    
+#     # Write all frames
+#     for frame in video_frames:
+#         # Convert RGB to BGR for OpenCV
+#         frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+#         video_writer.write(frame_bgr)
+    
+#     video_writer.release()
+#     print(f"Video saved to: {output_path} with {len(video_frames)} frames")
 
 
 

@@ -594,7 +594,8 @@ class LipsyncPipeline(DiffusionPipeline):
 
         out_frames = []
 
-        for index, face in enumerate(tqdm.tqdm(faces)):
+        # for index, face in enumerate(tqdm.tqdm(faces)):
+        for index, face in enumerate(faces):
             x1, y1, x2, y2 = boxes[index]
             height = int(y2 - y1)
             width = int(x2 - x1)
@@ -899,7 +900,7 @@ class LipsyncPipeline(DiffusionPipeline):
     @torch.no_grad()
     def __call__(
         self,
-        audio_path: str,
+        audio,
         tmp_audio_path: str,
         video_out_path: str,
         num_frames: int = 16,
@@ -946,7 +947,9 @@ class LipsyncPipeline(DiffusionPipeline):
         self.set_progress_bar_config(desc=f"Sample frames: {num_frames}")
 
         # 1) Audio
-        self.add_silent_to_audio(audio_path, audio_sample_rate, tmp_audio_path)
+
+        self.add_silent_to_audio(audio, audio_sample_rate, tmp_audio_path)
+        
         audio_samples = read_audio(str(tmp_audio_path), audio_sample_rate)
 
         # 2) Checks
@@ -1028,6 +1031,7 @@ class LipsyncPipeline(DiffusionPipeline):
             else:
                 audio_embeds = None
             all_audio_embeds.append(audio_embeds)
+            
 
         # NEW: Setup streaming output directory
       
@@ -1047,7 +1051,8 @@ class LipsyncPipeline(DiffusionPipeline):
         num_warmup_steps = len(timesteps) - num_inference_steps * self.scheduler.order
         
         # === MODIFIED: Process and stream each chunk immediately ===
-        for i in tqdm.tqdm(range(num_inferences), desc="Streaming diffusion + restoration..."):
+        # for i in tqdm.tqdm(range(num_inferences), desc="Streaming diffusion + restoration..."):
+        for i in range(num_inferences):
             start_idx = i * num_frames
             end_idx = min(start_idx + num_frames, total_frames)
             cur_len = end_idx - start_idx
@@ -1073,27 +1078,27 @@ class LipsyncPipeline(DiffusionPipeline):
             audio_embeds = all_audio_embeds[i]
             
             # === Denoising loop for this chunk ===
-            with self.progress_bar(total=num_inference_steps) as progress_bar, \
-                torch.autocast("cuda", dtype=torch.float16):
-                for j, t in enumerate(timesteps):
-                    latent_in = torch.cat([latents] * 2, dim=0) if do_cfg else latents
-                    latent_in = self.scheduler.scale_model_input(latent_in, t)
-                    latent_in = torch.cat([latent_in, mask_latents, masked_image_latents, image_latents], dim=1)
-                    
-                    noise_pred = self.unet(latent_in, t, encoder_hidden_states=audio_embeds).sample
-                    
-                    if do_cfg:
-                        half = noise_pred.shape[0] // 2
-                        noise_uncond, noise_text = noise_pred[:half], noise_pred[half:]
-                        noise_pred = noise_uncond + guidance_scale * (noise_text - noise_uncond)
-                    
-                    latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs).prev_sample
-                    
-                    if j == len(timesteps) - 1 or ((j + 1) > num_warmup_steps and (j + 1) % self.scheduler.order == 0):
-                        progress_bar.update()
-                        if callback is not None and j % callback_steps == 0:
-                            callback(j, t, latents)
-            
+            # with self.progress_bar(total=num_inference_steps) as progress_bar, \
+            #     torch.autocast("cuda", dtype=torch.float16):
+            for j, t in enumerate(timesteps):
+                latent_in = torch.cat([latents] * 2, dim=0) if do_cfg else latents
+                latent_in = self.scheduler.scale_model_input(latent_in, t)
+                latent_in = torch.cat([latent_in, mask_latents, masked_image_latents, image_latents], dim=1)
+                
+                noise_pred = self.unet(latent_in, t, encoder_hidden_states=audio_embeds).sample
+                
+                if do_cfg:
+                    half = noise_pred.shape[0] // 2
+                    noise_uncond, noise_text = noise_pred[:half], noise_pred[half:]
+                    noise_pred = noise_uncond + guidance_scale * (noise_text - noise_uncond)
+                
+                latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs).prev_sample
+                
+                if j == len(timesteps) - 1 or ((j + 1) > num_warmup_steps and (j + 1) % self.scheduler.order == 0):
+                    # progress_bar.update()
+                    if callback is not None and j % callback_steps == 0:
+                        callback(j, t, latents)
+        
             # === NEW: Immediate decode & restore for this batch ===
             decoded = self.decode_latents(latents)
             decoded = self.paste_surrounding_pixels_back(decoded, pixel_values, 1 - masks, device, weight_dtype)
@@ -1110,18 +1115,20 @@ class LipsyncPipeline(DiffusionPipeline):
                 boxes[:cur_len],
                 affine_matrices[:cur_len]
             )
-            
-            current_frame_batch = restored_frames
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            yield restored_frames
+             
+            # current_frame_batch = restored_frames
             # print(f"✅ Batch {i}: Generated frames {start_idx}-{end_idx-1} (rolling buffer updated)")
             
             # Optional: Clear CUDA cache after each batch to prevent OOM
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
         # return current_frame_batch
         # Return only the last batch and frame info
-        return current_frame_batch[5] if len(current_frame_batch) > 5 else current_frame_batch[0], \
-            current_frame_batch[-1], \
-            current_frame_batch  # 
+        # return current_frame_batch[5] if len(current_frame_batch) > 5 else current_frame_batch[0], \
+        #     current_frame_batch[-1], \
+        #     current_frame_batch  # 
 
 
     def prepare_ref_video(self, video_path, saved_video_data_path):
@@ -1145,9 +1152,11 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
 
-    def add_silent_to_audio(self, audio_path, audio_sample_rate, tmp_audio_path):
+    def add_silent_to_audio(self, audio, audio_sample_rate, tmp_audio_path):
 
-        audio = AudioSegment.from_file(audio_path, format="wav")
+        # audio = AudioSegment.from_file(audio_path, format="wav")
+
+
 
         number_of_samples = 4480
 

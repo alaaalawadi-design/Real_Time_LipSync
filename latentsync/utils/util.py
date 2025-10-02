@@ -109,7 +109,7 @@ def read_audio(audio_path: str, audio_sample_rate: int = 16000):
         raise ValueError("Audio path is required.")
     ar = AudioReader(audio_path, sample_rate=audio_sample_rate, mono=True)
 
-    # To access the audio samples
+    # To access the audio samples 
     audio_samples = torch.from_numpy(ar[:].asnumpy())
     audio_samples = audio_samples.squeeze(0)
 

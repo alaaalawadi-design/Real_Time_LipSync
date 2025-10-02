@@ -137,15 +137,15 @@ class LibSyncBlock:
         # self.pipeline.enable_vae_slicing()  # Reduces memory, allows larger batches
 
     def execute(self, 
-            audio_path, 
+            audio, 
             video_out_path, 
             tmp_audio_path,
             guidance_scale,
             streaming_mode=True,  # NEW
             ):
         
-        first_frame, last_frame ,current_batch  = self.pipeline(
-            audio_path=audio_path,
+        frames_generator = self.pipeline(
+            audio=audio,
             tmp_audio_path=tmp_audio_path, 
             video_out_path=video_out_path,
             num_frames=self.config.data.num_frames,
@@ -157,10 +157,10 @@ class LibSyncBlock:
             streaming_mode=streaming_mode,  # NEW
 
         )
-        self.set_first_gen_frame(first_frame)
-        self.set_last_gen_frame(last_frame)
+        # self.set_first_gen_frame(first_frame)
+        # self.set_last_gen_frame(last_frame)
 
-        return current_batch  # Returns only the last 16 frames
+        return frames_generator  # Returns only the last 16 frames
 
 
     def set_first_gen_frame(self, first_frame):
