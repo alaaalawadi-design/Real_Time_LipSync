@@ -41,7 +41,7 @@ class StreamingLipsyncApp:
             video_out_path=self.project_manager.results_dir / "output.mp4",
             tmp_audio_path=self.project_manager.tmp_dir / "modified_audio.wav", 
             guidance_scale=self.project_manager.guidance_scale,
-            streaming_mode=streaming_mode,  # NEW
+            streaming_mode=streaming_mode,  
         )
 
         print(f"Latest batch contains {len(latest_frames)} frames")
