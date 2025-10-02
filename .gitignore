@@ -1,0 +1,38 @@
+# Large model files
+*.pkl
+*.pth
+*.ckpt
+*.pt
+*.safetensors
+
+# Large video files (optional - uncomment if you want to exclude)
+# *.mp4
+
+# Checkpoints and weights directories
+checkpoints/
+weights/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Environment
+*.env
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*.mp4
+*.mp4
+*.avi
+*.mov
+*.wav
+*.mp3
+*.zip
