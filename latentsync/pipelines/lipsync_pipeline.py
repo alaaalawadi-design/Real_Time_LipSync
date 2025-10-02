@@ -925,14 +925,14 @@ class LipsyncPipeline(DiffusionPipeline):
         self.unet.eval()
         check_ffmpeg_installed()
 
-        # UNet optimizations
-        try:
-            self.unet.enable_flash_attention()
-        except Exception:
-            try:
-                self.unet.enable_xformers_memory_efficient_attention()
-            except Exception:
-                print(" Running without Flash/xFormers attention")
+        # # UNet optimizations
+        # try:
+        #     self.unet.enable_flash_attention()
+        # except Exception:
+        #     try:
+        #         self.unet.enable_xformers_memory_efficient_attention()
+        #     except Exception:
+        #         print(" Running without Flash/xFormers attention")
         self.unet.enable_gradient_checkpointing()  # save VRAM
         if hasattr(self.unet, "to"):
             self.unet = self.unet.to(memory_format=torch.channels_last)

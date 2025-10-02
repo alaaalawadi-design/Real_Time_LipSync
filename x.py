@@ -61,8 +61,9 @@ class Service(ABC):
             audio_segment = self.stream_lipsync_app.numpy_to_audiosegment(audio_array, sample_rate=24000)
             frames_generator = self.stream_lipsync_app.run(audio_segment)
             for frames in frames_generator:
-                # print(frames.shape)
-                output_queue.put(frames)  # Stream frames to output queue
+                # print(frames.shape) ## batch_size, height, width, channels 
+                for frame in frames:
+                    output_queue.put(frame)  # Stream frames to output queue
 
     @abstractmethod
     def reset(self) -> None:

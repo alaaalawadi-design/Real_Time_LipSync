@@ -82,27 +82,27 @@ class LibSyncBlock:
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
         
-        # Choose ONE attention optimization method
-        attention_enabled = False
+        # # Choose ONE attention optimization method
+        # attention_enabled = False
     
-        # Try FlashAttention first (fastest)
-        if hasattr(unet, 'enable_flash_attention'):
-            try:
-                unet.enable_flash_attention()
-                attention_enabled = True
-            except Exception as e:
-                print(f"FlashAttention failed: {e}")
+        # # Try FlashAttention first (fastest)
+        # if hasattr(unet, 'enable_flash_attention'):
+        #     try:
+        #         unet.enable_flash_attention()
+        #         attention_enabled = True
+        #     except Exception as e:
+        #         print(f"FlashAttention failed: {e}")
         
-        # Fallback to xFormers if FlashAttention fails
-        if not attention_enabled and is_xformers_available():
-            try:
-                unet.enable_xformers_memory_efficient_attention()
-                attention_enabled = True
-            except Exception as e:
-                print(f"xFormers failed: {e}")
+        # # Fallback to xFormers if FlashAttention fails
+        # if not attention_enabled and is_xformers_available():
+        #     try:
+        #         unet.enable_xformers_memory_efficient_attention()
+        #         attention_enabled = True
+        #     except Exception as e:
+        #         print(f"xFormers failed: {e}")
         
-        if not attention_enabled:
-            print("Using default attention (slower)")
+        # if not attention_enabled:
+        #     print("Using default attention (slower)")
 
             
         image_processor = ImageProcessor(

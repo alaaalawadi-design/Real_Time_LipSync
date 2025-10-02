@@ -58,50 +58,50 @@ class StreamingLipsyncApp:
         )
 
 
-# if __name__ == "__main__":
+if __name__ == "__main__":
     
-#     base_dir=Path('.')
-#     models_dir = Path('../checkpoints/')    
-#     project_manager = ProjectManager(base_dir, models_dir)
-#     # here initalize all models once 
-#     stream_lipsync_app= StreamingLipsyncApp(project_manager) 
+    base_dir=Path('.')
+    models_dir = Path('../checkpoints/')    
+    project_manager = ProjectManager(base_dir, models_dir)
+    # here initalize all models once 
+    stream_lipsync_app= StreamingLipsyncApp(project_manager) 
 
-#     audio = np.load('/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/tts_output.npy')
-#     # print(audio.shape)
-#     audio_segment = stream_lipsync_app.numpy_to_audiosegment(audio, sample_rate=24000)
-#     # audio_segment.export('./data/tmp/audio.wav', format="wav")
+    audio = np.load('/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/tts_output.npy')
+    # print(audio.shape)
+    audio_segment = stream_lipsync_app.numpy_to_audiosegment(audio, sample_rate=24000)
+    # audio_segment.export('./data/tmp/audio.wav', format="wav")
 
-#     # project_manager.set_audio_path(audio_path)
-#     # the fun you call 
-#     frames_generator = stream_lipsync_app.run(audio_segment)
-#     # 
-#     # Collect all frames in ONE loop (generators can only be consumed once)
-#     all_frames = []
-#     for frame_batch in frames_generator:
-#         print(frame_batch.shape)
-#         all_frames.append(frame_batch)
+    # project_manager.set_audio_path(audio_path)
+    # the fun you call 
+    frames_generator = stream_lipsync_app.run(audio_segment)
+    # 
+    # Collect all frames in ONE loop (generators can only be consumed once)
+    all_frames = []
+    for frame_batch in frames_generator:
+        print(frame_batch.shape)
+        all_frames.append(frame_batch)
     
-#     # Concatenate all batches
-#     video_frames = np.concatenate(all_frames, axis=0)
-#     print(f"Total frames concatenated: {video_frames.shape}")
+    # Concatenate all batches
+    video_frames = np.concatenate(all_frames, axis=0)
+    print(f"Total frames concatenated: {video_frames.shape}")
     
-#     # Save as video
-#     output_path = "output_video.mp4"
-#     fps = 25
-#     height, width = video_frames.shape[1:3]
+    # Save as video
+    output_path = "output_video.mp4"
+    fps = 25
+    height, width = video_frames.shape[1:3]
     
-#     # Initialize video writer
-#     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-#     video_writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+    # Initialize video writer
+    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+    video_writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
     
-#     # Write all frames
-#     for frame in video_frames:
-#         # Convert RGB to BGR for OpenCV
-#         frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-#         video_writer.write(frame_bgr)
+    # Write all frames
+    for frame in video_frames:
+        # Convert RGB to BGR for OpenCV
+        frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        video_writer.write(frame_bgr)
     
-#     video_writer.release()
-#     print(f"Video saved to: {output_path} with {len(video_frames)} frames")
+    video_writer.release()
+    print(f"Video saved to: {output_path} with {len(video_frames)} frames")
 
 
 
