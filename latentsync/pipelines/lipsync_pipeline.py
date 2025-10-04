@@ -896,6 +896,14 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
 
+    def reset_for_warmup(self):
+        """Reset state after warmup - full reset including frame pointer."""
+        for attr in ['faces', 'original_video_frames', 'boxes', 'affine_matrices']:
+            if hasattr(self, attr):
+                delattr(self, attr)
+        self.frame_pointer = 0
+
+
 
     @torch.no_grad()
     def __call__(

@@ -95,7 +95,7 @@ class LibSyncBlock:
         torch.backends.cuda.enable_math_sdp(False)
 
         if torch.backends.cuda.flash_sdp_enabled():
-            print(" Flash-Attention 2 enabled via PyTorch SDPA")
+            print(" Flash-Attention 2 enabled  via PyTorch SDPA")
             attention_enabled = True
         else:
             print("Flash-Attention not available")
@@ -138,6 +138,66 @@ class LibSyncBlock:
         # IMPORTANT: Cache VAE preprocessing on first run
 
         self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
+        self.warmup()
+
+        self.pipeline.enable_vae_slicing()  # reduces memory, allows larger batches
+
+
+
+
+    def warmup(self):
+        """
+        Warmup the pipeline with a dummy inference pass.
+        This eliminates cold-start latency on the first real request.
+        """
+        print(" Warming up lipsync pipeline...")
+        
+        try:
+            sample_rate = 24000
+            duration_seconds = 0.64
+            dummy_audio = np.zeros(int(sample_rate * duration_seconds), dtype=np.float32)
+            
+            dummy_audio_segment = AudioSegment(
+                (dummy_audio * 32767).astype(np.int16).tobytes(),
+                frame_rate=sample_rate,
+                sample_width=2,
+                channels=1
+            )
+            
+            warmup_video_path = Path("/tmp/warmup_dummy.mp4")
+            warmup_audio_path = Path("/tmp/warmup_audio.wav")
+            
+            frames_gen = self.execute(
+                audio=dummy_audio_segment,
+                video_out_path=warmup_video_path,
+                tmp_audio_path=warmup_audio_path,
+                guidance_scale=2,
+                streaming_mode=True
+            )
+            
+            frame_count = 0
+            try:
+                for frames in frames_gen:
+                    frame_count += len(frames)
+                    break
+                
+                print(f" Warmup complete. Generated {frame_count} dummy frames.")
+            except Exception as inner_e:
+                print(f" Warmup generation failed: {inner_e}")
+            
+            # Use the warmup-specific reset
+            self.pipeline.reset_for_warmup()
+            
+            # Cleanup temp files
+            try:
+                if warmup_audio_path.exists():
+                    warmup_audio_path.unlink()
+            except Exception:
+                pass
+            
+        except Exception as e:
+            print(f" Warmup setup failed: {e}")
+            print("First inference may be slower than expected.")
 
 
 
