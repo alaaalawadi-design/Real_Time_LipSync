@@ -99,7 +99,7 @@ class LipsyncPipeline(DiffusionPipeline):
         vae_cache_path: str = None,  #  Path for VAE cache
 
     
-
+        is_first_chunk_of_audio = True
     
 
     ):
@@ -904,6 +904,11 @@ class LipsyncPipeline(DiffusionPipeline):
         self.frame_pointer = 0
 
 
+    # Add this method to reset the flag before each inference:
+    def reset_for_new_audio(self):
+        """Reset state for a new audio inference."""
+        self.is_first_chunk_of_audio = True
+
 
     @torch.no_grad()
     def __call__(
@@ -1031,8 +1036,7 @@ class LipsyncPipeline(DiffusionPipeline):
 
         # NEW: Setup streaming output directory
       
-
-        
+        self.is_first_chunk_of_audio = True
         print("✨ Starting streaming inference (rolling buffer mode)...")
         
         # NEW: Storage for streaming output
@@ -1111,6 +1115,26 @@ class LipsyncPipeline(DiffusionPipeline):
                 boxes[:cur_len],
                 affine_matrices[:cur_len]
             )
+
+
+                    # NEW: Skip first 5 frames only for the first chunk
+            
+            if self.is_first_chunk_of_audio:
+                skip_count = 5
+                if len(restored_frames) > skip_count:
+                    restored_frames = restored_frames[skip_count:]
+                    print(f"✅ Batch {i}: Skipped first {skip_count} frames, yielding {len(restored_frames)} frames")
+                else:
+                    # If chunk has 5 or fewer frames, skip entire chunk (edge case)
+                    print(f"⚠️ Batch {i}: Chunk too small ({len(restored_frames)} frames), skipping entirely")
+                    self.is_first_chunk_of_audio = False
+                    continue
+                
+                self.is_first_chunk_of_audio = False  # Only skip once per audio
+            else:
+                print(f"✅ Batch {i}: Yielding all {len(restored_frames)} frames")
+            
+            
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 

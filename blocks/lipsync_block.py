@@ -87,30 +87,30 @@ class LibSyncBlock:
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
         # Choose ONE attention optimization method
-        attention_enabled = False
+        # attention_enabled = False
 
-        # Force Flash-Attention via PyTorch SDPA
-        torch.backends.cuda.enable_flash_sdp(True)
-        torch.backends.cuda.enable_mem_efficient_sdp(False)
-        torch.backends.cuda.enable_math_sdp(False)
+        # # Force Flash-Attention via PyTorch SDPA
+        # torch.backends.cuda.enable_flash_sdp(True)
+        # torch.backends.cuda.enable_mem_efficient_sdp(False)
+        # torch.backends.cuda.enable_math_sdp(False)
 
-        if torch.backends.cuda.flash_sdp_enabled():
-            print(" Flash-Attention 2 enabled  via PyTorch SDPA")
-            attention_enabled = True
-        else:
-            print("Flash-Attention not available")
+        # if torch.backends.cuda.flash_sdp_enabled():
+        #     print(" Flash-Attention 2 enabled  via PyTorch SDPA")
+        #     attention_enabled = True
+        # else:
+        #     print("Flash-Attention not available")
 
-        # Fallback to xFormers only if Flash-Attention failed
-        if not attention_enabled and is_xformers_available():
-            try:
-                unet.enable_xformers_memory_efficient_attention()
-                print("✅ Fallback: Using xFormers")
-                attention_enabled = True
-            except Exception as e:
-                print(f"xFormers failed: {e}")
+        # # Fallback to xFormers only if Flash-Attention failed
+        # if not attention_enabled and is_xformers_available():
+        #     try:
+        #         unet.enable_xformers_memory_efficient_attention()
+        #         print("✅ Fallback: Using xFormers")
+        #         attention_enabled = True
+        #     except Exception as e:
+        #         print(f"xFormers failed: {e}")
 
-        if not attention_enabled:
-            print("Using default attention (slower)")
+        # if not attention_enabled:
+        #     print("Using default attention (slower)")
             
 
 
@@ -209,6 +209,9 @@ class LibSyncBlock:
             streaming_mode=True,  
             ):
         
+    #  reset first-chunk flag before each new audio inference
+        self.pipeline.reset_for_new_audio()
+    
         frames_generator = self.pipeline(
             audio=audio,
             tmp_audio_path=tmp_audio_path, 
