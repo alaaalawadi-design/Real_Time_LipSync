@@ -260,23 +260,24 @@ class UNet3DConditionModel(ModelMixin, ConfigMixin):
         self.conv_out = zero_module(InflatedConv3d(block_out_channels[0], out_channels, kernel_size=3, padding=1))
 
 
-    def enable_flash_attention(self):
-        """Enable FlashAttention-2 for all attention modules"""
-        def _enable_flash_recursive(module):
-            if hasattr(module, 'set_use_memory_efficient_attention_xformers'):
-                try:
-                    # Try FlashAttention-2 first
-                    module.set_use_memory_efficient_attention_xformers(True, attention_op="flash")
-                    # print(f"✅ FlashAttention-2 enabled for {module.__class__.__name__}")
-                except:
-                    # Fallback to xFormers
-                    module.set_use_memory_efficient_attention_xformers(True)
-                    # print(f"✅ xFormers enabled for {module.__class__.__name__}")
+    # def enable_flash_attention(self):
+    #     """Enable FlashAttention-2 for all attention modules"""
+    #     def _enable_flash_recursive(module):
+    #         if hasattr(module, 'set_use_memory_efficient_attention_xformers'):
+    #             try:
+    #                 # Try FlashAttention-2 first
+    #                 module.set_use_memory_efficient_attention_xformers(True, attention_op="flash")
+    #                 print(f"✅ FlashAttention-2 enabled for {module.__class__.__name__}")
+    #             except:
+    #                 # Fallback to xFormers
+    #                 module.set_use_memory_efficient_attention_xformers(True)
+    #                 print(f"✅ xFormers enabled for {module.__class__.__name__}")
             
-            for child in module.children():
-                _enable_flash_recursive(child)
+    #         for child in module.children():
+    #             _enable_flash_recursive(child)
         
-        _enable_flash_recursive(self)
+    #     _enable_flash_recursive(self)
+    
 
 
 

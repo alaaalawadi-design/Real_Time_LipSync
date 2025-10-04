@@ -793,8 +793,8 @@ class LipsyncPipeline(DiffusionPipeline):
             return cache_data
         return None
     
-    
-   
+
+
 
     def get_vae_data_for_frames(self, start_idx, end_idx, num_frames, device):
         """Extract VAE + geometry data for specific frame range from cache."""
@@ -909,30 +909,19 @@ class LipsyncPipeline(DiffusionPipeline):
         height: Optional[int] = None,
         width: Optional[int] = None,
         num_inference_steps: int = 15,
-        guidance_scale: float = 1.5,
+        guidance_scale: float = 2,
         weight_dtype: Optional[torch.dtype] = torch.float16,
         eta: float = 0.0,
         generator: Optional[Union[torch.Generator, List[torch.Generator]]] = None,
         callback: Optional[Callable[[int, int, torch.FloatTensor], None]] = None,
         callback_steps: Optional[int] = 1,
-
-        streaming_mode: bool = True,  # NEW: Enable streaming
+        streaming_mode: bool = True,  
 
     ):
-
-         
 
         self.unet.eval()
         check_ffmpeg_installed()
 
-        # # UNet optimizations
-        # try:
-        #     self.unet.enable_flash_attention()
-        # except Exception:
-        #     try:
-        #         self.unet.enable_xformers_memory_efficient_attention()
-        #     except Exception:
-        #         print(" Running without Flash/xFormers attention")
         self.unet.enable_gradient_checkpointing()  # save VRAM
         if hasattr(self.unet, "to"):
             self.unet = self.unet.to(memory_format=torch.channels_last)
@@ -974,7 +963,6 @@ class LipsyncPipeline(DiffusionPipeline):
             total_frames = num_frames
 
         # 5) Latents for the whole stream (we’ll slice per chunk)
-        
         
         num_channels_latents = self.vae.config.latent_channels
         all_latents = self.prepare_latents(
@@ -1119,16 +1107,24 @@ class LipsyncPipeline(DiffusionPipeline):
                 torch.cuda.empty_cache()
 
             yield restored_frames
+
+
+
+
              
             # current_frame_batch = restored_frames
             # print(f"✅ Batch {i}: Generated frames {start_idx}-{end_idx-1} (rolling buffer updated)")
             
-            # Optional: Clear CUDA cache after each batch to prevent OOM
+        #     Optional: Clear CUDA cache after each batch to prevent OOM
         # return current_frame_batch
         # Return only the last batch and frame info
         # return current_frame_batch[5] if len(current_frame_batch) > 5 else current_frame_batch[0], \
         #     current_frame_batch[-1], \
         #     current_frame_batch  # 
+
+
+
+
 
 
     def prepare_ref_video(self, video_path, saved_video_data_path):
@@ -1148,8 +1144,6 @@ class LipsyncPipeline(DiffusionPipeline):
                 out_video_with_scielnt = pickle.load(f)
 
             self.all_faces, self.all_original_video_frames, self.all_boxes, self.all_affine_matrices = out_video_with_scielnt
-
-
 
 
     def add_silent_to_audio(self, audio, audio_sample_rate, tmp_audio_path):

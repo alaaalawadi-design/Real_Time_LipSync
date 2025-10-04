@@ -4,17 +4,21 @@ import os
 import cv2
 from latentsync.models.unet import UNet3DConditionModel
 from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline
-# from diffusers.utils.import_utils import is_xformers_available
+from diffusers.utils.import_utils import is_xformers_available
 from accelerate.utils import set_seed
 from latentsync.whisper.audio2feature import Audio2Feature
 from latentsync.utils.image_processor import  ImageProcessor  
 from diffusers import AutoencoderKL, DPMSolverMultistepScheduler
+from pathlib import Path
 
+import numpy as np
+from pydub import AudioSegment
 
 
 # To this:
 
 class LibSyncBlock:
+
     def __init__(self, 
                 base_dir,
                 unet_config_path,
@@ -30,6 +34,7 @@ class LibSyncBlock:
                 ):
     
         # configs_dir = os.path.join(base_dir, "configs")
+
 
         scheduler = DPMSolverMultistepScheduler(
             num_train_timesteps=1000,
@@ -69,6 +74,7 @@ class LibSyncBlock:
         vae.config.shift_factor = 0
 
 
+
         unet, _ = UNet3DConditionModel.from_pretrained(
             OmegaConf.to_container(self.config.model),
             inference_ckpt_path,  
@@ -77,41 +83,42 @@ class LibSyncBlock:
 
        #  optimization order
         unet = unet.to(dtype=torch.float16)
-        
         # Set global optimizations first
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
-        
-        # # Choose ONE attention optimization method
-        # attention_enabled = False
-    
-        # # Try FlashAttention first (fastest)
-        # if hasattr(unet, 'enable_flash_attention'):
-        #     try:
-        #         unet.enable_flash_attention()
-        #         attention_enabled = True
-        #     except Exception as e:
-        #         print(f"FlashAttention failed: {e}")
-        
-        # # Fallback to xFormers if FlashAttention fails
-        # if not attention_enabled and is_xformers_available():
-        #     try:
-        #         unet.enable_xformers_memory_efficient_attention()
-        #         attention_enabled = True
-        #     except Exception as e:
-        #         print(f"xFormers failed: {e}")
-        
-        # if not attention_enabled:
-        #     print("Using default attention (slower)")
+        # Choose ONE attention optimization method
+        attention_enabled = False
 
+        # Force Flash-Attention via PyTorch SDPA
+        torch.backends.cuda.enable_flash_sdp(True)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+        torch.backends.cuda.enable_math_sdp(False)
+
+        if torch.backends.cuda.flash_sdp_enabled():
+            print(" Flash-Attention 2 enabled via PyTorch SDPA")
+            attention_enabled = True
+        else:
+            print("Flash-Attention not available")
+
+        # Fallback to xFormers only if Flash-Attention failed
+        if not attention_enabled and is_xformers_available():
+            try:
+                unet.enable_xformers_memory_efficient_attention()
+                print("✅ Fallback: Using xFormers")
+                attention_enabled = True
+            except Exception as e:
+                print(f"xFormers failed: {e}")
+
+        if not attention_enabled:
+            print("Using default attention (slower)")
             
+
+
         image_processor = ImageProcessor(
             detector_path=detector_path,
             resolution=256,
             device="cuda"
         )
-
-
 
         self.pipeline = LipsyncPipeline(
             vae=vae,
@@ -121,6 +128,7 @@ class LibSyncBlock:
             image_processor=image_processor,
             vae_cache_path=vae_cache_path  # NEW: Pass the cache path
         ).to(device)
+        
         if seed :
             set_seed(seed)
         else:    
@@ -128,20 +136,17 @@ class LibSyncBlock:
 
          
         # IMPORTANT: Cache VAE preprocessing on first run
-    
-        import time 
-        s_time =  time.time()
-        self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
-        e_time = time.time() 
 
-        # self.pipeline.enable_vae_slicing()  # Reduces memory, allows larger batches
+        self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
+
+
 
     def execute(self, 
             audio, 
             video_out_path, 
             tmp_audio_path,
             guidance_scale,
-            streaming_mode=True,  # NEW
+            streaming_mode=True,  
             ):
         
         frames_generator = self.pipeline(
@@ -154,26 +159,9 @@ class LibSyncBlock:
             weight_dtype=torch.float16,
             width=self.config.data.resolution,
             height=self.config.data.resolution,
-            streaming_mode=streaming_mode,  # NEW
+            streaming_mode=streaming_mode,  
 
         )
-        # self.set_first_gen_frame(first_frame)
-        # self.set_last_gen_frame(last_frame)
 
-        return frames_generator  # Returns only the last 16 frames
+        return frames_generator  # Returns only the last n frames
 
-
-    def set_first_gen_frame(self, first_frame):
-        self.first_frame = first_frame
-
-    def get_first_gen_frame(self):
-        return cv2.cvtColor(self.first_frame, cv2.COLOR_RGB2BGR)
-
-    def set_last_gen_frame(self, last_frame):
-        self.last_frame = last_frame
-
-    def get_last_gen_frame(self):
-        return cv2.cvtColor(self.last_frame, cv2.COLOR_RGB2BGR)
-        
-
-        

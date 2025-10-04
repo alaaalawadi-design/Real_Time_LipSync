@@ -4,39 +4,37 @@ from blocks.preprocessing_block import PreProcessingBlock
 from projectmanager import ProjectManager
 import time 
 import torch 
-from pathlib import Path
 import cv2 
 from pydub import AudioSegment
 import numpy as np
+
+
 class StreamingLipsyncApp:
-    def __init__(self, 
-                project_manager,
-                ):
+    def __init__(self, project_manager):
         self.is_first_video = True
         self.fps = 25
         self.project_manager = project_manager
-
         self.preprocessing_block = PreProcessingBlock() 
+        self.lipsync_block = LibSyncBlock(
 
-        self.lipsync_block = LibSyncBlock(self.project_manager.base_dir,
-                                          self.project_manager.unet_config_path,
-                                          self.project_manager.inference_ckpt_path,
-                                          self.project_manager.whisper_small_model_path,
-                                          self.project_manager.whisper_tiny_model_path,
-                                          self.project_manager.detector_path,
-                                          self.project_manager.ref_video_path, 
-                                          self.project_manager.saved_ref_video_data_path,
-                                          self.project_manager.vae_cache_path,  
-                                          self.project_manager.device, 
-                                          self.project_manager.seed)
-
+            self.project_manager.base_dir,
+            self.project_manager.unet_config_path,
+            self.project_manager.inference_ckpt_path,
+            self.project_manager.whisper_small_model_path,
+            self.project_manager.whisper_tiny_model_path,
+            self.project_manager.detector_path,
+            self.project_manager.ref_video_path, 
+            self.project_manager.saved_ref_video_data_path,
+            self.project_manager.vae_cache_path,  
+            self.project_manager.device, 
+            self.project_manager.seed
+        )
         
-        torch.backends.cudnn.benchmark = True  # Optimize for fixed input sizes
-        torch.backends.cuda.matmul.allow_tf32 = True  # Use TensorFloat-32
-        
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
 
+    
     def run(self, audio_segment, streaming_mode=True):
-
         frames_generator = self.lipsync_block.execute(
             audio=audio_segment,
             video_out_path=self.project_manager.results_dir / "output.mp4",
@@ -45,17 +43,47 @@ class StreamingLipsyncApp:
             streaming_mode=streaming_mode,  
         )
         return frames_generator
-    
 
-    def numpy_to_audiosegment(self , audio_np, sample_rate=16000):
+
+    def numpy_to_audiosegment(self, audio_np, sample_rate=16000):
         if audio_np.dtype != np.int16:
             audio_np = (audio_np * 32767).astype(np.int16)
         return AudioSegment(
             audio_np.tobytes(), 
             frame_rate=sample_rate,
-            sample_width=2,   # 16-bit PCM
+            sample_width=2,
             channels=1
         )
+
+
+def save_video(video_frames, output_path, fps=25):
+    """Helper function to save video frames."""
+    height, width = video_frames.shape[1:3]
+    
+    # Try codecs in order of preference
+    codecs_to_try = [
+        ('mp4v', '.mp4'),
+        ('XVID', '.avi'),
+        ('MJPG', '.avi'),
+    ]
+    
+    for codec, ext in codecs_to_try:
+        output_file = str(output_path).replace('.mp4', ext)
+        fourcc = cv2.VideoWriter_fourcc(*codec)
+        video_writer = cv2.VideoWriter(output_file, fourcc, fps, (width, height))
+        
+        if video_writer.isOpened():
+            for frame in video_frames:
+                frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+                video_writer.write(frame_bgr)
+            video_writer.release()
+            return output_file
+        else:
+            video_writer.release()
+    
+    return None
+
+
 
 
 if __name__ == "__main__":
@@ -75,6 +103,8 @@ if __name__ == "__main__":
     # the fun you call 
     frames_generator = stream_lipsync_app.run(audio_segment)
     # 
+
+
     # Collect all frames in ONE loop (generators can only be consumed once)
     all_frames = []
     for frame_batch in frames_generator:
@@ -102,11 +132,3 @@ if __name__ == "__main__":
     
     video_writer.release()
     print(f"Video saved to: {output_path} with {len(video_frames)} frames")
-
-
-
-
-
-
-
-

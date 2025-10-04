@@ -21,11 +21,23 @@ If the download is successful, the checkpoints should appear as follows:
 ```
 
 
+
+## Solve Flah Attention issue 
+
+# Set environment variables to limit parallel compilation
+export MAX_JOBS=4
+pip install flash-attn==2.8.2 --no-build-isolation
+
+
+
 ## 🚀 Inference
 
  VRAM for inference:
 
 - **10 GB** 
+
+
+
 
 ## RUN
 python main.py 
