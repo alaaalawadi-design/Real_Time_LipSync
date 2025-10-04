@@ -1104,6 +1104,7 @@ class LipsyncPipeline(DiffusionPipeline):
             decoded = self.paste_surrounding_pixels_back(decoded, pixel_values, 1 - masks, device, weight_dtype)
             
             # Trim padding
+            
             if cur_len < num_frames:
                 decoded = decoded[:cur_len]
             

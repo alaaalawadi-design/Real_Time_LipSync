@@ -32,7 +32,8 @@ class LibSyncBlock:
                 device='cuda',
                 seed=None
                 ):
-    
+        self.warmup()
+
         # configs_dir = os.path.join(base_dir, "configs")
 
 
@@ -138,7 +139,6 @@ class LibSyncBlock:
         # IMPORTANT: Cache VAE preprocessing on first run
 
         self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
-        self.warmup()
 
         self.pipeline.enable_vae_slicing()  # reduces memory, allows larger batches
 
