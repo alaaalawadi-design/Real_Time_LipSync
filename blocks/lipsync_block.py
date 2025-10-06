@@ -32,7 +32,6 @@ class LibSyncBlock:
                 device='cuda',
                 seed=None
                 ):
-        self.warmup()
 
         # configs_dir = os.path.join(base_dir, "configs")
 
@@ -135,15 +134,13 @@ class LibSyncBlock:
         else:    
             torch.seed()
 
-         
+
         # IMPORTANT: Cache VAE preprocessing on first run
-
         self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
-
         self.pipeline.enable_vae_slicing()  # reduces memory, allows larger batches
 
 
-
+        self.warmup()
 
     def warmup(self):
         """
@@ -176,17 +173,16 @@ class LibSyncBlock:
             )
             
             frame_count = 0
-            try:
-                for frames in frames_gen:
-                    frame_count += len(frames)
-                    break
-                
-                print(f" Warmup complete. Generated {frame_count} dummy frames.")
-            except Exception as inner_e:
-                print(f" Warmup generation failed: {inner_e}")
-            
+            for frames, audio in frames_gen:  # FIX: Unpack tuple
+                frame_count += len(frames)
+                break
+                    
+            print(f" Warmup complete. Generated {frame_count} dummy frames.")
+    
             # Use the warmup-specific reset
             self.pipeline.reset_for_warmup()
+            self.pipeline.frame_pointer = 0  # Explicitly set to 0
+
             
             # Cleanup temp files
             try:
@@ -207,6 +203,7 @@ class LibSyncBlock:
             tmp_audio_path,
             guidance_scale,
             streaming_mode=True,  
+
             ):
         
     #  reset first-chunk flag before each new audio inference
@@ -225,6 +222,8 @@ class LibSyncBlock:
             streaming_mode=streaming_mode,  
 
         )
+        return frames_generator  # Now yields (frames, audio) tuples
 
-        return frames_generator  # Returns only the last n frames
+
+
 

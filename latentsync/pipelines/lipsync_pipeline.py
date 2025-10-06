@@ -62,6 +62,7 @@ import tqdm
 
 import time 
 
+from pydub import AudioSegment
 
 
 
@@ -99,11 +100,13 @@ class LipsyncPipeline(DiffusionPipeline):
         vae_cache_path: str = None,  #  Path for VAE cache
 
     
-        is_first_chunk_of_audio = True
     
 
     ):
-
+        
+        self.is_first_chunk_of_audio = True
+        self.current_audio_segment = None  # NEW: Store current audio segment
+        self.fps = 25  # NEW: Store fps for audio calculations
 
 
 
@@ -364,10 +367,8 @@ class LipsyncPipeline(DiffusionPipeline):
         return extra_step_kwargs
 
 
+        
 
-    
-
-    
 
     def check_inputs(self, height, width, callback_steps):
 
@@ -904,10 +905,16 @@ class LipsyncPipeline(DiffusionPipeline):
         self.frame_pointer = 0
 
 
-    # Add this method to reset the flag before each inference:
-    def reset_for_new_audio(self):
+
+
+
+    # MODIFICATION 3: Update reset method
+    # ==============================================================================
+    def reset_for_new_audio(self, audio_segment=None):
         """Reset state for a new audio inference."""
         self.is_first_chunk_of_audio = True
+        self.original_audio_segment = audio_segment  # ✅ Store ORIGINAL (no padding)
+        self.current_audio_segment = None  # Will store padded version
 
 
     @torch.no_grad()
@@ -950,9 +957,17 @@ class LipsyncPipeline(DiffusionPipeline):
 
         # 1) Audio
 
+    #  Store fps and ORIGINAL audio
+        self.fps = video_fps
+        self.reset_for_new_audio(audio)  # Stores original audio without padding
+
+
         self.add_silent_to_audio(audio, audio_sample_rate, tmp_audio_path)
         
         audio_samples = read_audio(str(tmp_audio_path), audio_sample_rate)
+    # FIX 2: Store the audio WITH silence for proper slicing
+    # ✅ Store PADDED audio for reference (we'll use original for slicing)
+        self.current_audio_segment = AudioSegment.from_wav(tmp_audio_path)
 
         # 2) Checks
         self.check_inputs(height, width, callback_steps)
@@ -966,7 +981,8 @@ class LipsyncPipeline(DiffusionPipeline):
         self.video_fps = video_fps
 
         # 4) Audio features → chunks
-        
+        # Whisper processes PADDED audio
+
         if self.unet.add_audio_layer:
             whisper_feature = self.audio_encoder.audio2feat(audio_samples)
             whisper_chunks = self.audio_encoder.feature2chunks(feature_array=whisper_feature, fps=video_fps)
@@ -988,10 +1004,12 @@ class LipsyncPipeline(DiffusionPipeline):
             device,
             generator,
         )
+        initial_frame_pointer = self.frame_pointer
 
         # Ref video bounds (used by cache)
         
         self.set_ref_video_data(start=self.frame_pointer, end=total_frames + self.frame_pointer)
+        
         self.set_pointer(self.frame_pointer + total_frames - 5)
 
         # 6) VAE cache (global, but we’ll request per-chunk views)
@@ -1010,6 +1028,8 @@ class LipsyncPipeline(DiffusionPipeline):
         num_inferences = math.ceil(total_frames / num_frames)
         all_audio_embeds = []
         #  audio pre-compute 
+
+
 
         for i in range(num_inferences):
             start_idx = i * num_frames
@@ -1038,7 +1058,8 @@ class LipsyncPipeline(DiffusionPipeline):
       
         self.is_first_chunk_of_audio = True
         print("✨ Starting streaming inference (rolling buffer mode)...")
-        
+        batch_index = 0  # Track batch number
+
         # NEW: Storage for streaming output
         # streaming_frame_batches = []  # List to accumulate frame batches
         current_frame_batch = None
@@ -1052,14 +1073,23 @@ class LipsyncPipeline(DiffusionPipeline):
         
         # === MODIFIED: Process and stream each chunk immediately ===
         # for i in tqdm.tqdm(range(num_inferences), desc="Streaming diffusion + restoration..."):
+        
+        # ref_start_frame = self.frame_pointer  # Store the starting frame
+        
         for i in range(num_inferences):
+
             start_idx = i * num_frames
             end_idx = min(start_idx + num_frames, total_frames)
             cur_len = end_idx - start_idx
             
             # Get VAE data for this chunk
             pixel_values, mask_latents, masked_image_latents, image_latents, masks, boxes, affine_matrices = \
-                self.get_vae_data_for_frames(start_idx, end_idx, num_frames, device)
+                self.get_vae_data_for_frames(
+                    # start_idx, end_idx, 
+                
+            initial_frame_pointer + start_idx,
+            initial_frame_pointer + end_idx,
+                num_frames, device)
             
             # Store geometry data
             all_boxes.append(boxes[:cur_len])
@@ -1080,6 +1110,7 @@ class LipsyncPipeline(DiffusionPipeline):
             # === Denoising loop for this chunk ===
             # with self.progress_bar(total=num_inference_steps) as progress_bar, \
             #     torch.autocast("cuda", dtype=torch.float16):
+          
             for j, t in enumerate(timesteps):
                 latent_in = torch.cat([latents] * 2, dim=0) if do_cfg else latents
                 latent_in = self.scheduler.scale_model_input(latent_in, t)
@@ -1104,7 +1135,7 @@ class LipsyncPipeline(DiffusionPipeline):
             decoded = self.paste_surrounding_pixels_back(decoded, pixel_values, 1 - masks, device, weight_dtype)
             
             # Trim padding
-            
+
             if cur_len < num_frames:
                 decoded = decoded[:cur_len]
             
@@ -1118,36 +1149,41 @@ class LipsyncPipeline(DiffusionPipeline):
             )
 
 
-                    # NEW: Skip first 5 frames only for the first chunk
+            # NEW: Skip first 5 frames only for the first chunk
             
             if self.is_first_chunk_of_audio:
                 skip_count = 5
                 if len(restored_frames) > skip_count:
                     restored_frames = restored_frames[skip_count:]
-                    print(f"✅ Batch {i}: Skipped first {skip_count} frames, yielding {len(restored_frames)} frames")
                 else:
                     # If chunk has 5 or fewer frames, skip entire chunk (edge case)
-                    print(f"⚠️ Batch {i}: Chunk too small ({len(restored_frames)} frames), skipping entirely")
                     self.is_first_chunk_of_audio = False
+                    batch_index += 1
                     continue
-                
                 self.is_first_chunk_of_audio = False  # Only skip once per audio
-            else:
-                print(f"✅ Batch {i}: Yielding all {len(restored_frames)} frames")
-            
-            
+            #  Calculate corresponding audio slice
+            audio_slice = self.calculate_audio_for_batch(batch_index, len(restored_frames))
+                        
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-            yield restored_frames
-
-
-
-
-             
-            # current_frame_batch = restored_frames
-            # print(f"✅ Batch {i}: Generated frames {start_idx}-{end_idx-1} (rolling buffer updated)")
+            yield ( restored_frames , audio_slice ) 
             
+            batch_index += 1
+
+
+        # At the end of __call__, BEFORE updating frame_pointer:
+        print(f"  [FRAME POINTER DEBUG] total_frames processed: {total_frames}")
+        print(f"  [FRAME POINTER DEBUG] Reference video length: {len(self.all_faces)}")
+        print(f"  [FRAME POINTER DEBUG] After update: {self.frame_pointer}")
+
+        # self.frame_pointer = (self.frame_pointer + total_frames) % len(self.all_faces)
+
+
+
+                    
+        # current_frame_batch = restored_frames
+        # print(f"✅ Batch {i}: Generated frames {start_idx}-{end_idx-1} (rolling buffer updated)")
         #     Optional: Clear CUDA cache after each batch to prevent OOM
         # return current_frame_batch
         # Return only the last batch and frame info
@@ -1157,6 +1193,54 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
 
+
+
+
+
+    def calculate_audio_for_batch(self, batch_index, num_frames, skipped_frames=5):
+        """
+        Calculate audio slice accounting for continuous frame position.
+        """
+        if self.original_audio_segment is None:
+            return None
+        
+        ms_per_frame = 1000 / self.fps
+        SILENT_PADDING_MS = 186.67
+        
+        # ✅ FIX: Use ABSOLUTE frame position, not batch-relative
+        # First segment skips 5 frames, subsequent segments don't
+        if batch_index == 0:
+            absolute_start_frame = skipped_frames
+            absolute_end_frame = skipped_frames + num_frames
+        else:
+            # Calculate total frames processed BEFORE this batch
+            frames_before = 11 + (batch_index - 1) * 16  # 11 from first batch, then 16 per batch
+            absolute_start_frame = skipped_frames + frames_before
+            absolute_end_frame = skipped_frames + frames_before + num_frames
+        
+        # Convert to generation time (with padding)
+        generation_start_ms = absolute_start_frame * ms_per_frame
+        generation_end_ms = absolute_end_frame * ms_per_frame
+        
+        # Convert to original audio time (remove padding offset)
+        start_ms = max(0, int(generation_start_ms - SILENT_PADDING_MS))
+        end_ms = max(0, int(generation_end_ms - SILENT_PADDING_MS))
+        
+        # Clamp to original audio length
+        total_audio_ms = len(self.original_audio_segment)
+        end_ms = min(end_ms, total_audio_ms)
+        
+        if start_ms >= end_ms:
+            expected_duration_ms = num_frames * int(ms_per_frame)
+            print(f"  [WARNING] Batch {batch_index}: Audio exhausted, returning {expected_duration_ms}ms silence")
+            return AudioSegment.silent(duration=expected_duration_ms, frame_rate=24000)
+        
+        return self.original_audio_segment[start_ms:end_ms]
+    # Add method to get total frames processed
+
+    def get_last_frame_pointer(self):
+        """Get the frame pointer after processing."""
+        return self.frame_pointer
 
 
 
@@ -1177,6 +1261,9 @@ class LipsyncPipeline(DiffusionPipeline):
                 out_video_with_scielnt = pickle.load(f)
 
             self.all_faces, self.all_original_video_frames, self.all_boxes, self.all_affine_matrices = out_video_with_scielnt
+        print(f"📹 Reference video has {len(self.all_faces)} frames")
+        print(f"   At 25fps, this is {len(self.all_faces) / 25:.2f} seconds of reference material")
+
 
 
     def add_silent_to_audio(self, audio, audio_sample_rate, tmp_audio_path):
@@ -1186,6 +1273,7 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
         number_of_samples = 4480
+
 
         duration_of_silence = (1000 * number_of_samples) / audio_sample_rate  
 

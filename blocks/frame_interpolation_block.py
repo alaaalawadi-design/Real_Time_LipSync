@@ -35,6 +35,7 @@ class FrameIntrpolationBlock:
                 tmp.append(img_list[j])
                 tmp.append(mid)
             tmp.append(img1)
+            
             img_list = tmp
         codec = cv2.VideoWriter_fourcc(*"mp4v")
         video = cv2.VideoWriter(save_path, codec, fps, (w, h))       
