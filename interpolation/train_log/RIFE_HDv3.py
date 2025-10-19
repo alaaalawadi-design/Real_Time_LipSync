@@ -43,6 +43,8 @@ class Model:
             else:
                 self.flownet.load_state_dict(convert(torch.load('{}/flownet.pkl'.format(path), map_location ='cpu')))
         
+
+
     def save_model(self, path, rank=0):
         if rank == 0:
             torch.save(self.flownet.state_dict(),'{}/flownet.pkl'.format(path))
@@ -52,6 +54,8 @@ class Model:
         scale_list = [4/scale, 2/scale, 1/scale]
         flow, mask, merged = self.flownet(imgs, scale_list)
         return merged[2]
+    
+
     
     def update(self, imgs, gt, learning_rate=0, mul=1, training=True, flow_gt=None):
         for param_group in self.optimG.param_groups:

@@ -1,16 +1,16 @@
-from pathlib import Path
 import os 
+from pathlib import Path
 
 class ProjectManager:
-    def __init__(self, base_dir: Path, models_dir: Path, device="cuda", seed=1247, guidance_scale=2):
+
+    def __init__(self, base_dir: Path, models_dir: Path, device="cuda", seed=1247, guidance_scale=1.2):
         self.base_dir = base_dir.resolve()
         self.models_dir = models_dir.resolve()
         self.device = device
         self.seed = seed
         self.guidance_scale = guidance_scale
         # Core folders
-        # self.models_dir = self.base_dir / "checkpoints"
-
+         
         self.data_dir = self.base_dir / "data"
         self.tmp_dir = self.data_dir / "tmp"
         self.results_dir = self.data_dir / "results"
@@ -24,7 +24,8 @@ class ProjectManager:
         self.whisper_small_model_path = self.models_dir / "whisper" / "small.pt"
         self.whisper_tiny_model_path = self.models_dir / "whisper" / "tiny.pt"
         self.detector_path = self.models_dir 
-        self.ref_video_path = self.data_dir / "ref_videos" / "ref_video_flast.mp4"
+        # self.ref_video_path = "/home/ai7/Realtime_Lipsync/images/test_video.mp4"
+        self.ref_video_path = self.data_dir / "ref_videos" / "ref_video.mp4"
         self.vae_cache_path = self.data_dir / "ref_videos" / "vae_cache.pkl"
         self.saved_ref_video_data_path = self.data_dir / "ref_videos" / "ref_frames_data.pkl"
         self.silent_video_path = self.data_dir / "ref_videos" / "silent.mp4" 

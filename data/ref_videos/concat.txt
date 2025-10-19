@@ -1,2 +1,0 @@
-file 'last6.mp4'
-file 'ref_video.mp4'

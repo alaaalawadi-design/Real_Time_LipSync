@@ -10,6 +10,7 @@ from pydub import AudioSegment
 import numpy as np
 import subprocess
 
+import os
 
 class StreamingLipsyncApp:
     def __init__(self, project_manager):
@@ -30,18 +31,22 @@ class StreamingLipsyncApp:
             self.project_manager.device, 
             self.project_manager.seed
         )
+
         
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
 
     
     def run(self, audio_segment, streaming_mode=True):
+        
         """
         Run inference on an audio segment.
         
         Returns:
             Generator yielding (frames, audio_slice) tuples
         """
+
+
         frames_generator = self.lipsync_block.execute(
             audio=audio_segment,
             video_out_path=self.project_manager.results_dir / "output.mp4",
@@ -101,83 +106,3 @@ def save_video_with_audio(video_frames, audio_segment, output_path, fps=25):
 
 
    
-    
-
-
-if __name__ == "__main__":
-    
-    base_dir = Path('.')
-    models_dir = Path('../checkpoints/')    
-    project_manager = ProjectManager(base_dir, models_dir)
-    
-    # Initialize app once (warmup happens here)
-    stream_lipsync_app = StreamingLipsyncApp(project_manager) 
-
-    # Load audio
-    audio = np.load('/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/tts_output.npy')
-    
-    # TEST: Process the SAME audio TWICE to verify continuous frame pointer
-    audio_segments = [
-        stream_lipsync_app.numpy_to_audiosegment(audio , sample_rate=24000),
-        stream_lipsync_app.numpy_to_audiosegment(audio ,sample_rate=24000),
-        stream_lipsync_app.numpy_to_audiosegment(audio ,sample_rate=24000),
-        stream_lipsync_app.numpy_to_audiosegment(audio ,sample_rate=24000),
-
-    ]
-    
-    print(f"\n{'='*60}")
-    print("CONTINUOUS SEGMENT TEST")
-    print(f"Processing {len(audio_segments)} audio segments")
-    print(f"{'='*60}\n")
-    
-    all_segments_frames = []
-    all_segments_audio = []
-    
-    for seg_idx, audio_segment in enumerate(audio_segments):
-        print(f"\n{'='*60}")
-        print(f"SEGMENT {seg_idx + 1}/{len(audio_segments)}")
-        print(f"Audio duration: {len(audio_segment)/1000:.2f}s")
-        print(f"Frame pointer before: {stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
-        print(f"{'='*60}\n")
-        
-        frames_generator = stream_lipsync_app.run(audio_segment)
-        
-        segment_frames = []
-        segment_audio = []
-        batch_count = 0
-        
-        for batch_frames, batch_audio in frames_generator:
-            batch_count += 1
-            audio_duration_ms = len(batch_audio) if batch_audio else 0
-            
-            # Calculate expected audio duration
-            expected_audio_ms = len(batch_frames) * 40  # 40ms per frame at 25fps
-            drift = abs(audio_duration_ms - expected_audio_ms)
-            
-            drift_indicator = "✅" if drift <= 1 else "⚠️"
-            print(f"{drift_indicator} Batch {batch_count}: {batch_frames.shape[0]:2d} frames, "
-                f"Audio: {audio_duration_ms:4d}ms (expected {expected_audio_ms:4d}ms, "
-                f"drift: {drift}ms)")
-            
-            segment_frames.append(batch_frames)
-            segment_audio.append(batch_audio)
-        
-        # Concatenate segment
-        segment_video = np.concatenate(segment_frames, axis=0)
-        segment_audio_combined = segment_audio[0]
-        for audio_slice in segment_audio[1:]:
-            segment_audio_combined += audio_slice
-        
-        all_segments_frames.append(segment_video)
-        all_segments_audio.append(segment_audio_combined)
-        
-        print(f"\nSegment {seg_idx + 1} complete:")
-        print(f"  Total frames: {len(segment_video)}")
-        print(f"  Total audio: {len(segment_audio_combined)}ms")
-        print(f"  Frame pointer after: {stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
-        
-        # Save individual segment
-        seg_output = f"segment_{seg_idx:03d}.mp4"
-        save_video_with_audio(segment_video, segment_audio_combined, seg_output, fps=25)
-        print(f"  Saved: {seg_output}")
-    
