@@ -35,6 +35,7 @@ class LibSyncBlock:
         vae_cache_path,  #  VAE cache path parameter
         device="cuda",
         seed=None,
+        
     ):
         # configs_dir = os.path.join(base_dir, "configs")
 
@@ -201,6 +202,8 @@ class LibSyncBlock:
         tmp_audio_path,
         guidance_scale,
         streaming_mode=True,
+        use_audio_context=True,  # NEW: Enable context buffering
+
     ):
         #  reset first-chunk flag before each new audio inference
         # self.pipeline.reset_for_new_audio()
@@ -216,5 +219,7 @@ class LibSyncBlock:
             width=self.config.data.resolution,
             height=self.config.data.resolution,
             streaming_mode=streaming_mode,
+            use_audio_context=use_audio_context,  # NEW: Pass context flag
+
         )
         return frames_generator  # Now yields (frames, audio) tuples

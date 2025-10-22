@@ -1,4 +1,3 @@
-
 import inspect
 
 import cv2
@@ -76,8 +75,8 @@ class LipsyncPipeline(DiffusionPipeline):
         vae_cache_path: str = None,  #  Path for VAE cache
     ):
         self.is_first_chunk_of_audio = True
-        self.current_audio_segment = None  # NEW: Store current audio segment
-        self.fps = 25  # NEW: Store fps for audio calculations
+        self.current_audio_segment = None  # Store current audio segment
+        self.fps = 25  # Store fps for audio calculations
 
         super().__init__()
 
@@ -183,7 +182,7 @@ class LipsyncPipeline(DiffusionPipeline):
         self.set_progress_bar_config(desc="Steps")
         self.frame_pointer = 0
         self.total_ref_frames = 0  # Will be set when reference video is loaded
-        # NEW: VAE cache path
+        # VAE cache path
         self.vae_cache_path = vae_cache_path
         self.vae_cache_data = None  # Will store cached VAE results
 
@@ -786,6 +785,8 @@ class LipsyncPipeline(DiffusionPipeline):
         callback: Optional[Callable[[int, int, torch.FloatTensor], None]] = None,
         callback_steps: Optional[int] = 1,
         streaming_mode: bool = True,
+
+        use_audio_context=True
     ):
         self.unet.eval()
         self.unet.enable_gradient_checkpointing()
@@ -830,7 +831,7 @@ class LipsyncPipeline(DiffusionPipeline):
 
         # Audio features
         if self.unet.add_audio_layer:
-            whisper_feature = self.audio_encoder.audio2feat(audio_samples)
+            whisper_feature = self.audio_encoder.audio2feat(audio_samples  , use_context =use_audio_context )
             whisper_chunks = self.audio_encoder.feature2chunks(
                 feature_array=whisper_feature, fps=video_fps
             )
@@ -1168,10 +1169,3 @@ class LipsyncPipeline(DiffusionPipeline):
                 self.affine_matrices.extend(self.all_affine_matrices)
             self.boxes.extend(self.all_boxes[:remaining_frames])
             self.affine_matrices.extend(self.all_affine_matrices[:remaining_frames])
-
-
-
-
-
-
-
