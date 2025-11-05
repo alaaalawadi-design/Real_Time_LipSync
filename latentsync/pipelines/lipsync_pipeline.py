@@ -613,23 +613,71 @@ class LipsyncPipeline(DiffusionPipeline):
 
         # Combine all batches
 
+        # vae_cache_data = {
+        #     "pixel_values": torch.cat(all_pixel_values, dim=0),
+        #     "mask_latents": torch.cat(
+        #         all_mask_latents, dim=2
+        #     ),  # Concatenate along frame dimension
+        #     "masked_image_latents": torch.cat(all_masked_image_latents, dim=2),
+        #     "image_latents": torch.cat(all_image_latents, dim=2),
+        #     "masks": torch.cat(all_masks, dim=0),
+        #     # ENHANCEMENT: Store geometry data in cache too
+        #     # 'boxes': self.all_boxes,
+        #     "boxes": self.all_boxes.copy(),
+        #     # 'affine_matrices': self.all_affine_matrices,
+        #     "affine_matrices": [
+        #         m.copy() if isinstance(m, np.ndarray) else m
+        #         for m in self.all_affine_matrices
+        #     ],
+        #     "num_ref_frames": total_frames,  # Store this for validatio
+        # }
+
+        # ✅ FIX: Normalize geometry data BEFORE caching
+        print("🔧 Normalizing geometry data for cache...")
+        normalized_boxes = []
+        normalized_affines = []
+
+        for idx, (box, affine) in enumerate(zip(self.all_boxes, self.all_affine_matrices)):
+            # Normalize box to numpy array
+            if isinstance(box, torch.Tensor):
+                box = box.detach().cpu().numpy()
+            box = np.array(box, dtype=np.float32)
+            normalized_boxes.append(box)
+            
+            # Normalize affine to EXACTLY (2, 3) shape
+            if isinstance(affine, torch.Tensor):
+                affine = affine.detach().cpu().numpy()
+            
+            affine = np.array(affine, dtype=np.float32)
+            
+            # Squeeze any extra dimensions
+            while affine.ndim > 2:
+                affine = affine.squeeze()
+            
+            # Validate shape - THIS IS CRITICAL
+            if affine.shape != (2, 3):
+                print(f"⚠️  Frame {idx}: Invalid affine shape {affine.shape}, using identity")
+                affine = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+            
+            normalized_affines.append(affine)
+
+        # Verify normalization
+        print(f"✅ Geometry normalization complete:")
+        print(f"   Boxes: {len(normalized_boxes)} items")
+        print(f"   Affines: {len(normalized_affines)} items")
+        print(f"   Sample affine shape: {normalized_affines[0].shape}")
+        print(f"   All affines (2,3)? {all(a.shape == (2,3) for a in normalized_affines)}")
+
         vae_cache_data = {
             "pixel_values": torch.cat(all_pixel_values, dim=0),
-            "mask_latents": torch.cat(
-                all_mask_latents, dim=2
-            ),  # Concatenate along frame dimension
+            "mask_latents": torch.cat(all_mask_latents, dim=2),
             "masked_image_latents": torch.cat(all_masked_image_latents, dim=2),
             "image_latents": torch.cat(all_image_latents, dim=2),
             "masks": torch.cat(all_masks, dim=0),
-            # ENHANCEMENT: Store geometry data in cache too
-            # 'boxes': self.all_boxes,
-            "boxes": self.all_boxes.copy(),
-            # 'affine_matrices': self.all_affine_matrices,
-            "affine_matrices": [
-                m.copy() if isinstance(m, np.ndarray) else m
-                for m in self.all_affine_matrices
-            ],
-            "num_ref_frames": total_frames,  # Store this for validatio
+            "boxes": normalized_boxes,  # ✅ Normalized
+            "affine_matrices": normalized_affines,  # ✅ All (2,3)
+            "num_ref_frames": total_frames,
+            "cache_version": "v2.0_fixed",  # Add version marker
         }
 
         # Save to cache file
@@ -641,20 +689,90 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
 
-    def load_vae_cache(self):
-        """Load cached VAE preprocessing results."""
+    # def load_vae_cache(self):
+    #     """Load cached VAE preprocessing results."""
 
-        if os.path.exists(self.vae_cache_path):
+    #     if os.path.exists(self.vae_cache_path):
+    #         with open(self.vae_cache_path, "rb") as f:
+    #             cache_data = pickle.load(f)
+    #         # If geometry data is in cache, use it
+    #         if "boxes" in cache_data:
+    #             self.all_boxes = cache_data["boxes"]
+    #             self.all_affine_matrices = cache_data["affine_matrices"]
+    #         return cache_data
+    #     return None
+        
+        
+    def load_vae_cache(self):
+        """Load cached VAE preprocessing results with validation."""
+        if not os.path.exists(self.vae_cache_path):
+            print("VAE not Computet")
+            return None
+        
+        print(f" Loading VAE cache from {self.vae_cache_path}...")
+        
+        try:
             with open(self.vae_cache_path, "rb") as f:
                 cache_data = pickle.load(f)
-            # If geometry data is in cache, use it
-            if "boxes" in cache_data:
-                self.all_boxes = cache_data["boxes"]
-                self.all_affine_matrices = cache_data["affine_matrices"]
+        except Exception as e:
+            # print(f"⚠️  Cache load failed: {e}")
+            print("🔄 Will recompute cache...")
+            return None
+        
+        # ✅ FIX: Validate cache integrity
+        num_vae_frames = cache_data["pixel_values"].shape[0]
+        
+        # print(f"🔍 Validating cache integrity...")
+        # print(f"   VAE frames: {num_vae_frames}")
+        
+        if "boxes" in cache_data:
+            num_boxes = len(cache_data["boxes"])
+            num_affines = len(cache_data["affine_matrices"])
+            
+            # Check counts match
+            if num_boxes != num_vae_frames or num_affines != num_vae_frames:
+                print(f"❌ Cache geometry mismatch!")
+                print(f"   VAE frames: {num_vae_frames}")
+                print(f"   Boxes: {num_boxes}")
+                print(f"   Affines: {num_affines}")
+                print(f"🔄 Recomputing cache...")
+                return None
+            
+            # Check for old cache version
+            if "cache_version" not in cache_data:
+                print(f"⚠️  Old cache version detected (pre-fix)")
+                print(f"🔄 Recomputing with fixed format...")
+                return None
+            
+            # Check affine shapes (sample first 5)
+            invalid_affines = []
+            for i in range(min(5, len(cache_data["affine_matrices"]))):
+                affine = cache_data["affine_matrices"][i]
+                if np.array(affine).shape != (2, 3):
+                    invalid_affines.append((i, np.array(affine).shape))
+            
+            if invalid_affines:
+                print(f"❌ Invalid affine shapes detected:")
+                for idx, shape in invalid_affines:
+                    print(f"   Index {idx}: {shape}")
+                print(f"🔄 Cache corrupted, recomputing...")
+                return None
+            
+            print(f"✅ Cache validation passed!")
+            print(f"   Cache version: {cache_data.get('cache_version', 'unknown')}")
+            print(f"   Boxes: {num_boxes}")
+            print(f"   Affines: {num_affines}")
+            
+            # Load geometry data
+            self.all_boxes = cache_data["boxes"]
+            self.all_affine_matrices = cache_data["affine_matrices"]
+            
             return cache_data
-        return None
-    
-
+        else:
+            print(f"⚠️  Cache missing geometry data")
+            return cache_data
+        
+        
 
     def get_vae_data_for_frames(self, start_idx, end_idx, num_frames, device):
         """
@@ -713,28 +831,58 @@ class LipsyncPipeline(DiffusionPipeline):
         masked_image_latents = torch.cat(masked_image_latents_list, dim=2)
         image_latents = torch.cat(image_latents_list, dim=2)
         
-        # Extract geometry data using the same indices
-        boxes_list = []
-        affine_list = []
+        # # Extract geometry data using the same indices
+        # boxes_list = []
+        # affine_list = []
         
-        for idx in frame_indices:
-            if "boxes" in self.vae_cache_data:
-                boxes_list.append(self.vae_cache_data["boxes"][idx])
-                affine_list.append(self.vae_cache_data["affine_matrices"][idx])
+        # for idx in frame_indices:
+        #     if "boxes" in self.vae_cache_data:
+        #         boxes_list.append(self.vae_cache_data["boxes"][idx])
+        #         affine_list.append(self.vae_cache_data["affine_matrices"][idx])
         
-        # Convert to numpy arrays safely
-        boxes = np.array(
-            [
-                b.detach().cpu().numpy() if isinstance(b, torch.Tensor) else b
-                for b in boxes_list
-            ]
-        )
-        affine_matrices = np.array(
-            [
-                m.detach().cpu().numpy() if isinstance(m, torch.Tensor) else m
-                for m in affine_list
-            ]
-        )
+        # # Convert to numpy arrays safely
+        # boxes = np.array(
+        #     [
+        #         b.detach().cpu().numpy() if isinstance(b, torch.Tensor) else b
+        #         for b in boxes_list
+        #     ]
+        # )
+        # affine_matrices = np.array(
+        #     [
+        #         m.detach().cpu().numpy() if isinstance(m, torch.Tensor) else m
+        #         for m in affine_list
+        #     ]
+        # )
+
+        #  Extract geometry data WITHOUT np.array() wrapping
+        boxes = []
+        affine_matrices = []
+
+        if "boxes" in self.vae_cache_data:
+            for idx in frame_indices:
+                box = self.vae_cache_data["boxes"][idx]
+                affine = self.vae_cache_data["affine_matrices"][idx]
+                
+                # Boxes should already be normalized in cache, just copy
+                if isinstance(box, torch.Tensor):
+                    box = box.detach().cpu().numpy()
+                boxes.append(box)
+                
+                # Affines should already be (2, 3) in cache
+                if isinstance(affine, torch.Tensor):
+                    affine = affine.detach().cpu().numpy()
+                
+                # Safety check - this should never trigger with fixed cache
+                if affine.shape != (2, 3):
+                    print(f"⚠️  WARNING: Affine shape mismatch at idx {idx}: {affine.shape}")
+                    print(f"   This shouldn't happen with fixed cache! Using identity transform.")
+                    affine = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+                
+                affine_matrices.append(affine)
+
+        # ✅ CRITICAL: Keep as lists, DON'T wrap in np.array()!
+        # This prevents shape changes that trigger identity transform fallbacks
+                
         
         # Move tensors to device
         pixel_values = pixel_values.to(device)
@@ -756,16 +904,59 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
     def reset_for_warmup(self):
-        """Reset state after warmup - full reset including frame pointer."""
-        for attr in ["faces", "original_video_frames", "boxes", "affine_matrices"]:
-            if hasattr(self, attr):
-                delattr(self, attr)
+        # """Reset state after warmup - full reset including frame pointer."""
+        # for attr in ["faces", "original_video_frames", "boxes", "affine_matrices"]:
+        #     if hasattr(self, attr):
+        #         delattr(self, attr)
         self.frame_pointer = 0
 
 
+    def process_first_segment_clean(self  , audio_segment, audio_encoder, noisy_frames=3):
+        """
+        Process first segment with noisy frames replaced by neutral transition
+        Audio stays unchanged = zero drift guaranteed!
+        """
 
-
-
+        print("  🎬 First segment - applying clean start...")
+        
+        # Step 1: Add silent padding (for context)
+        silence = AudioSegment.silent(duration=800, frame_rate=audio_segment.frame_rate)
+        padded_audio = silence + audio_segment
+        
+        # Step 2: Process with Whisper
+        embeddings = audio_encoder.audio2feat(padded_audio, use_context=False)
+        
+        # Step 3: Trim silence frames (800ms = 40 frames @ 50fps)
+        embeddings = embeddings[40:]
+        
+        # Step 4: Replace noisy frames with smooth neutral transition
+        print(f"  🔄 Replacing first {noisy_frames} noisy frames with neutral...")
+        
+        # Use frame 3 (first clean frame) as neutral reference
+        neutral_embedding = embeddings[noisy_frames].clone()
+        
+        # Create smooth transition from neutral to noisy frames
+        for i in range(noisy_frames):
+            # Cosine interpolation: smooth S-curve
+            alpha = i / noisy_frames
+            alpha = (1 - np.cos(alpha * np.pi)) / 2
+            
+            # Blend: 100% neutral → 0% neutral over 3 frames
+            embeddings[i] = (1 - alpha) * neutral_embedding + alpha * embeddings[i]
+        
+        # Step 5: Verify sync
+        EMBEDDING_FPS = 50
+        expected_audio_ms = int((len(embeddings) / EMBEDDING_FPS) * 1000)
+        actual_audio_ms = len(audio_segment)
+        drift = abs(expected_audio_ms - actual_audio_ms)
+        
+        print(f"  📊 Sync verification:")
+        print(f"     Embeddings: {len(embeddings)} frames @ 50fps")
+        print(f"     Expected audio: {expected_audio_ms}ms")
+        print(f"     Actual audio: {actual_audio_ms}ms")
+        print(f"     Drift: {drift}ms {'✅' if drift < 30 else '⚠️'}")
+        
+        return embeddings, audio_segment  # Audio unchanged!
     @torch.no_grad()
     def __call__(
         self,
@@ -830,7 +1021,20 @@ class LipsyncPipeline(DiffusionPipeline):
 
 
         # Audio features
+
+
         if self.unet.add_audio_layer:
+
+            # if use_audio_context == False : 
+            #             print("heere one timeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+            #             whisper_feature, audio_segment = self.process_first_segment_clean(
+            #             original_audio_segment, 
+            #             self.audio_encoder,
+            #             noisy_frames=3
+            #                               )
+                        
+
+
             whisper_feature = self.audio_encoder.audio2feat(audio_samples  , use_context =use_audio_context )
             whisper_chunks = self.audio_encoder.feature2chunks(
                 feature_array=whisper_feature, fps=video_fps
@@ -855,6 +1059,9 @@ class LipsyncPipeline(DiffusionPipeline):
             whisper_chunks = None
             total_frames = num_frames
 
+ 
+        # Prepare latents
+
 
         # Prepare latents
         num_channels_latents = self.vae.config.latent_channels
@@ -869,6 +1076,7 @@ class LipsyncPipeline(DiffusionPipeline):
             generator,
         )
         
+
         #  Store initial frame pointer for this segment
         initial_frame_pointer = self.frame_pointer
         print(f"video in {video_fps} FPS, audio idx in {video_fps*2}FPS")
@@ -881,6 +1089,8 @@ class LipsyncPipeline(DiffusionPipeline):
             end=self.frame_pointer + total_frames
         )
 
+
+
         # Load VAE cache if needed
         if self.vae_cache_data is None:
             self.vae_cache_data = self.load_vae_cache()
@@ -888,6 +1098,26 @@ class LipsyncPipeline(DiffusionPipeline):
                 self.vae_cache_data = self.compute_and_cache_vae_data(
                     height, width, weight_dtype, device, generator, do_cfg
                 )
+
+        # # === VAE CACHE LOADING ===
+        # if self.vae_cache_data is None:
+        #     print("⚠️  VAE cache is None, attempting to load...")
+        #     t0 = time.perf_counter()
+        #     self.vae_cache_data = self.load_vae_cache()
+        #     duration = (time.perf_counter() - t0) * 1000
+        #     # pipeline_debugger.vae_cache_loads += 1
+        #     print(f"  ⏱️  VAE cache load: {duration:.2f}ms")
+            
+        #     if self.vae_cache_data is None:
+        #         print("⚠️  VAE cache not found, computing from scratch...")
+        #         t0 = time.perf_counter()
+        #         # Call your existing compute_and_cache_vae_data
+        #         # pipeline_debugger.vae_computations += 1
+        #         duration = (time.perf_counter() - t0) * 1000
+        #         print(f"  ⏱️  VAE computation: {duration:.2f}ms")
+        # else:
+        #     print("✅ VAE cache already loaded (skipping load)")
+
 
         # Preprocess audio embeddings
         print(" Preprocessing audio embeddings...")
@@ -943,6 +1173,9 @@ class LipsyncPipeline(DiffusionPipeline):
                 device,
             )
 
+
+            
+
             # Per-chunk latents
             latents = all_latents[:, :, start_idx:end_idx]
 
@@ -995,19 +1228,31 @@ class LipsyncPipeline(DiffusionPipeline):
             if cur_len < num_frames:
                 decoded = decoded[:cur_len]
 
-            # Restore
-            chunk_original_frames = self.original_video_frames[start_idx:end_idx]
+            # # Restore
+            # chunk_original_frames = self.original_video_frames[start_idx:end_idx]
+            # restored_frames = self.restore_video(
+            #     decoded,
+            #     chunk_original_frames,
+            #     boxes[:cur_len],
+            #     affine_matrices[:cur_len],
+            # )
+            #  Adjust frame extraction and remove redundant truncation
+            chunk_original_frames = self.original_video_frames[start_idx:start_idx+cur_len]
             restored_frames = self.restore_video(
-                decoded,
+                decoded,  # Already trimmed above if needed
                 chunk_original_frames,
-                boxes[:cur_len],
-                affine_matrices[:cur_len],
+                boxes,  #  Already correct length from get_vae_data_for_frames()
+                affine_matrices,  #  Already correct length
             )
+
 
             # add  2: Calculate audio slice WITHOUT any offset or padding assumptions
             audio_slice = self.calculate_audio_for_batch_no_padding(
                 batch_index, len(restored_frames), original_audio_segment
             )
+           # Quick info print
+            print(f"\\n[Batch {batch_index}] Frames: {restored_frames.shape} | Audio: {len(audio_slice) if audio_slice else 0}ms @ {audio_slice.frame_rate if audio_slice else 0}Hz")
+
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -1019,6 +1264,50 @@ class LipsyncPipeline(DiffusionPipeline):
         self.frame_pointer = (self.frame_pointer + total_frames) % self.total_ref_frames
         print(f"  [FRAME POINTER] Segment complete. Updated to: {self.frame_pointer}")
 
+
+
+
+
+
+    def replace_noisy_with_neutral(embeddings, skip_frames=3):
+        """
+        Replace noisy first frames with neutral embeddings
+        Maintains frame count and provides smooth start
+        
+        Args:
+            embeddings: [N, 384] tensor
+            skip_frames: Number of noisy frames to replace
+        
+        Returns:
+            embeddings with smooth start
+        """
+        import torch
+        
+        if len(embeddings) <= skip_frames:
+            return embeddings
+        
+        # Option A: Use frame 'skip_frames' as the neutral reference
+        # (First clean frame becomes the baseline)
+        neutral_embedding = embeddings[skip_frames].clone()
+        
+        # Option B: Average of frames skip_frames to skip_frames+5
+        # (More stable baseline)
+        # neutral_embedding = embeddings[skip_frames:skip_frames+5].mean(dim=0)
+        
+        # Create smooth transition from neutral to actual embeddings
+        print(f"  🔄 Replacing first {skip_frames} noisy frames with neutral")
+        
+        for i in range(skip_frames):
+            # Cosine interpolation from neutral to actual
+            alpha = i / skip_frames
+            alpha = (1 - np.cos(alpha * np.pi)) / 2  # Smooth curve
+            
+            # Blend: start with neutral, gradually transition to noisy frame
+            embeddings[i] = (1 - alpha) * neutral_embedding + alpha * embeddings[i]
+        
+        print(f"   Smooth transition from neutral to speech")
+        
+        return embeddings
 
 
 
@@ -1064,8 +1353,10 @@ class LipsyncPipeline(DiffusionPipeline):
         return audio_slice
 
 
+
     def prepare_ref_video(self, video_path, saved_video_data_path):
         if not os.path.exists(saved_video_data_path):
+            print("ref video not exist we create ")
             (
                 self.all_faces,
                 self.all_original_video_frames,
@@ -1087,6 +1378,7 @@ class LipsyncPipeline(DiffusionPipeline):
         else:
             with open(saved_video_data_path, "rb") as f:
                 out_video_with_scielnt = pickle.load(f)
+                print("load the refvideo")
 
             (
                 self.all_faces,
@@ -1101,6 +1393,8 @@ class LipsyncPipeline(DiffusionPipeline):
         print(
             f"   At 25fps, this is {len(self.all_faces) / 25:.2f} seconds of reference material"
         )
+
+
 
 
     def set_pointer(self, start_number):

@@ -1,0 +1,4 @@
+sample_rate: 24000
+shape: (1440000,)
+dtype: float32
+duration: 60.00 seconds

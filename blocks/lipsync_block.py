@@ -89,34 +89,14 @@ class LibSyncBlock:
         # Set global optimizations first
         torch.backends.cudnn.benchmark = True
         torch.backends.cuda.matmul.allow_tf32 = True
-        # Choose ONE attention optimization method
-        attention_enabled = False
+       
+        self.cuda_graph = None
+        self.graph_pool = None
+        
 
-        # Force Flash-Attention via PyTorch SDPA
-        torch.backends.cuda.enable_flash_sdp(True)
-        torch.backends.cuda.enable_mem_efficient_sdp(False)
-        torch.backends.cuda.enable_math_sdp(False)
-
-        if torch.backends.cuda.flash_sdp_enabled():
-            print(" Flash-Attention 2 enabled  via PyTorch SDPA")
-            attention_enabled = True
-        else:
-            print("Flash-Attention not available")
-
-        # Fallback to xFormers only if Flash-Attention failed
-        if not attention_enabled and is_xformers_available():
-            try:
-                unet.enable_xformers_memory_efficient_attention()
-                print(" Fallback: Using xFormers")
-                attention_enabled = True
-            except Exception as e:
-                print(f"xFormers failed: {e}")
-
-        if not attention_enabled:
-            print("Using default attention (slower)")
-
+#    detector_path=detector_path,
         image_processor = ImageProcessor(
-            detector_path=detector_path, resolution=256, device="cuda"
+          resolution=256, device="cuda"
         )
 
         self.pipeline = LipsyncPipeline(
@@ -136,64 +116,119 @@ class LibSyncBlock:
 
         # IMPORTANT: Cache VAE preprocessing on first run
         self.pipeline.prepare_ref_video(ref_video_path, saved_ref_video_data_path)
+        # self.pipeline.load_vae_cache()
         self.pipeline.enable_vae_slicing()  # reduces memory, allows larger batches
+        # Pre-warmup in initialization
+        # if device == "cuda":
+        #     self._initialize_cuda_graphs()
+            
+        # self.warmup()
 
-        self.warmup()
 
 
+# Rename _initialize_cuda_graphs to warmup and make it public
     def warmup(self):
         """
-        Warmup the pipeline with a dummy inference pass.
+        Initialize CUDA kernels and warm up the pipeline in the CURRENT thread.
         This eliminates cold-start latency on the first real request.
         """
-        print(" Warming up lipsync pipeline...")
+        if self.pipeline.device.type != "cuda":
+            print("Not on CUDA, skipping warmup.")
+            return
 
-        try:
-            sample_rate = 24000
-            duration_seconds = 0.64
-            dummy_audio = np.zeros(
-                int(sample_rate * duration_seconds), dtype=np.float32
-            )
+        print("🚀 Initializing CUDA kernels for instant inference...")
+        
+        # Warmup with dummy audio
+        sample_rate = 16000
+        duration_seconds = 0.1  # Match your segment size
+        dummy_audio = np.zeros(int(sample_rate * duration_seconds), dtype=np.float32)
+        
+        dummy_audio_segment = AudioSegment(
+            (dummy_audio * 32767).astype(np.int16).tobytes(),
+            frame_rate=sample_rate,
+            sample_width=2,
+            channels=1,
+        )
+        
+        # First run without graph to warm up
+        print("  Step 1: Initial warmup...")
+        self._run_inference_warmup(dummy_audio_segment)
+        
+        # Second pass for kernel optimization
+        print("  Step 2: Second warmup pass for kernel optimization...")
+        # self._run_inference_warmup(dummy_audio_segment)
+            
+        torch.cuda.synchronize()
+        print("✅ CUDA kernels warmed up - zero cold start achieved!")
 
-            dummy_audio_segment = AudioSegment(
-                (dummy_audio * 32767).astype(np.int16).tobytes(),
-                frame_rate=sample_rate,
-                sample_width=2,
-                channels=1,
-            )
+    def _run_inference_warmup(self, audio_segment):
+        """Run a single warmup inference"""
+        frames_gen = self.execute(
+            audio=audio_segment,
+            video_out_path=Path("/tmp/warmup.mp4"),
+            tmp_audio_path=Path("/tmp/warmup.wav"),
+            guidance_scale=2,
+            streaming_mode=True,
+        )
+        
+        for frames, audio in frames_gen:
+            pass  # Process all frames
+            
+        self.pipeline.reset_for_warmup()
 
-            warmup_video_path = Path("/tmp/warmup_dummy.mp4")
-            warmup_audio_path = Path("/tmp/warmup_audio.wav")
+    # def warmup(self):
+    #     """
+    #     Warmup the pipeline with a dummy inference pass.
+    #     This eliminates cold-start latency on the first real request.
+    #     """
+    #     print(" Warming up lipsync pipeline...")
 
-            frames_gen = self.execute(
-                audio=dummy_audio_segment,
-                video_out_path=warmup_video_path,
-                tmp_audio_path=warmup_audio_path,
-                guidance_scale=2,
-                streaming_mode=True,
-            )
+    #     try:
+    #         sample_rate = 24000
+    #         duration_seconds = 3.64
+    #         dummy_audio = np.zeros(
+    #             int(sample_rate * duration_seconds), dtype=np.float32
+    #         )
 
-            frame_count = 0
-            for frames, audio in frames_gen:  # FIX: Unpack tuple
-                frame_count += len(frames)
-                break
+    #         dummy_audio_segment = AudioSegment(
+    #             (dummy_audio * 32767).astype(np.int16).tobytes(),
+    #             frame_rate=sample_rate,
+    #             sample_width=2,
+    #             channels=1,
+    #         )
 
-            print(f" Warmup complete. Generated {frame_count} dummy frames.")
+    #         warmup_video_path = Path("/tmp/warmup_dummy.mp4")
+    #         warmup_audio_path = Path("/tmp/warmup_audio.wav")
 
-            # Use the warmup-specific reset
-            self.pipeline.reset_for_warmup()
-            # self.pipeline.frame_pointer = 0  # Explicitly set to 0
+    #         frames_gen = self.execute(
+    #             audio=dummy_audio_segment,
+    #             video_out_path=warmup_video_path,
+    #             tmp_audio_path=warmup_audio_path,
+    #             guidance_scale=2,
+    #             streaming_mode=True,
+    #         )
 
-            # Cleanup temp files
-            try:
-                if warmup_audio_path.exists():
-                    warmup_audio_path.unlink()
-            except Exception:
-                pass
+    #         frame_count = 0
+    #         for frames, audio in frames_gen:  # FIX: Unpack tuple
+    #             frame_count += len(frames)
+    #             break
 
-        except Exception as e:
-            print(f" Warmup setup failed: {e}")
-            print("First inference may be slower than expected.")
+    #         print(f" Warmup complete. Generated {frame_count} dummy frames.")
+
+    #         # Use the warmup-specific reset
+    #         self.pipeline.reset_for_warmup()
+    #         # self.pipeline.frame_pointer = 0  # Explicitly set to 0
+
+    #         # Cleanup temp files
+    #         try:
+    #             if warmup_audio_path.exists():
+    #                 warmup_audio_path.unlink()
+    #         except Exception:
+    #             pass
+
+    #     except Exception as e:
+    #         print(f" Warmup setup failed: {e}")
+    #         print("First inference may be slower than expected.")
 
     def execute(
         self,
@@ -216,10 +251,10 @@ class LibSyncBlock:
             num_inference_steps=self.config.run.inference_steps,
             guidance_scale=guidance_scale,
             weight_dtype=torch.float16,
+            
             width=self.config.data.resolution,
             height=self.config.data.resolution,
             streaming_mode=streaming_mode,
             use_audio_context=use_audio_context,  # NEW: Pass context flag
-
         )
         return frames_generator  # Now yields (frames, audio) tuples

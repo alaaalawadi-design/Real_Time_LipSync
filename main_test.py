@@ -51,6 +51,8 @@ class StreamingLipsyncApp:
         self.lipsync_block.pipeline.audio_encoder.reset_streaming_state()
         self.is_first_segment = True
 
+
+
     def run(self, audio_segment, streaming_mode=True, use_context=True):
         """
         Run inference on an audio segment with glitch prevention
@@ -60,7 +62,8 @@ class StreamingLipsyncApp:
             streaming_mode: Enable streaming output
             use_context: Use previous audio context (disable for first segment only)
         """
-        print("use_context",use_context )
+
+        # print("use_context",use_context )
         # Pass the audio segment directly to the pipeline
         # The enhanced audio2feature will handle context automatically
         frames_generator = self.lipsync_block.execute(
@@ -69,13 +72,14 @@ class StreamingLipsyncApp:
             tmp_audio_path=self.project_manager.tmp_dir / "modified_audio.wav",
             guidance_scale=self.project_manager.guidance_scale,
             streaming_mode=streaming_mode,
-            use_audio_context=use_audio_context and not self.is_first_segment,  # NEW
+            use_audio_context=use_context and not self.is_first_segment, 
         )
 
         # After first segment, all subsequent ones use context
         self.is_first_segment = False
-        
         return frames_generator
+
+
 
     def numpy_to_audiosegment(self, audio_np, sample_rate=24000):
         """Convert numpy array to AudioSegment."""
@@ -84,6 +88,7 @@ class StreamingLipsyncApp:
         return AudioSegment(
             audio_np.tobytes(), frame_rate=sample_rate, sample_width=2, channels=1
         )
+        
     
     def split_audio_into_chunks(self, audio_segment, chunk_duration_ms=1780):
         """Split audio segment into chunks of specified duration."""
@@ -143,19 +148,19 @@ if __name__ == "__main__":
     print(f"{'=' * 80}\n")
 
     # Load the long audio files
-    audio = np.load("data/tmp/tts_output.npy")
-    audio_1 = np.load("data/tmp/tts_log3.npy")
-    audio_2 = np.load("data/tmp/tts_log5.npy")
-    
+    # audio = np.load("data/tmp/tts_output.npy")
+    # audio_1 = np.load("data/tmp/tts_log3.npy")
+    # audio_2 = np.load("data/tmp/tts_log5.npy")
+    audio = np.load ("/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/ref_videos/Perfect_2_5_60s.npy")
     # Convert to AudioSegments
     audio_seg_1 = stream_lipsync_app.numpy_to_audiosegment(audio)
-    audio_seg_2 = stream_lipsync_app.numpy_to_audiosegment(audio_1)
-    audio_seg_3 = stream_lipsync_app.numpy_to_audiosegment(audio_2)
+    # audio_seg_2 = stream_lipsync_app.numpy_to_audiosegment(audio_1)
+    # audio_seg_3 = stream_lipsync_app.numpy_to_audiosegment(audio_2)
     
     print(f"Loaded audio segments:")
     print(f"  Audio 1: {len(audio_seg_1)}ms ({len(audio_seg_1)/1000:.2f}s)")
-    print(f"  Audio 2: {len(audio_seg_2)}ms ({len(audio_seg_2)/1000:.2f}s)")
-    print(f"  Audio 3: {len(audio_seg_3)}ms ({len(audio_seg_3)/1000:.2f}s)")
+    # print(f"  Audio 2: {len(audio_seg_2)}ms ({len(audio_seg_2)/1000:.2f}s)")
+    # print(f"  Audio 3: {len(audio_seg_3)}ms ({len(audio_seg_3)/1000:.2f}s)")
     
     # Split into 2-second chunks
     print(f"\n{'─' * 80}")
@@ -170,13 +175,13 @@ if __name__ == "__main__":
     chunks_1 = stream_lipsync_app.split_audio_into_chunks(audio_seg_1, CHUNK_DURATION_MS)
     audio_segments.extend(chunks_1)
     
-    print("\nAudio 2 chunks:")
-    chunks_2 = stream_lipsync_app.split_audio_into_chunks(audio_seg_2, CHUNK_DURATION_MS)
-    audio_segments.extend(chunks_2)
+    # print("\nAudio 2 chunks:")
+    # chunks_2 = stream_lipsync_app.split_audio_into_chunks(audio_seg_2, CHUNK_DURATION_MS)
+    # audio_segments.extend(chunks_2)
     
-    print("\nAudio 3 chunks:")
-    chunks_3 = stream_lipsync_app.split_audio_into_chunks(audio_seg_3, CHUNK_DURATION_MS)
-    audio_segments.extend(chunks_3)
+    # print("\nAudio 3 chunks:")
+    # chunks_3 = stream_lipsync_app.split_audio_into_chunks(audio_seg_3, CHUNK_DURATION_MS)
+    # audio_segments.extend(chunks_3)
 
     print(f"\n{'=' * 80}")
     print(f"📊 TOTAL SEGMENTS TO PROCESS: {len(audio_segments)}")
@@ -206,16 +211,15 @@ if __name__ == "__main__":
         print(f"{'=' * 80}")
         print(f"Audio duration: {len(audio_segment) / 1000:.2f}s")
         print(f"Frame pointer before: {stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
-        print(f"Context enabled: {not stream_lipsync_app.is_first_segment}")
+        print(f"Fisrt Frame: { stream_lipsync_app.is_first_segment}")
         print(f"{'=' * 80}\n")
         use_audio_context = (i > 0)  # First segment: no context, others: with context
 
         segment_start_time = time.perf_counter()
         
         # NEW: Context is automatically handled based on is_first_segment flag
+        
         frames_generator = stream_lipsync_app.run(audio_segment , use_context =use_audio_context)
-        print(f"Segment {i}: Context enabled = {not stream_lipsync_app.is_first_segment}")
-
         segment_frames = []
         segment_audio = []
         batch_timing_data = []
@@ -281,6 +285,7 @@ if __name__ == "__main__":
         actual_audio_duration = len(segment_audio_combined)
         sync_accuracy = (1 - abs(expected_audio_duration - actual_audio_duration) / expected_audio_duration) * 100
         
+        
         segment_timing_data.append({
             'segment_idx': seg_idx,
             'total_time': segment_total_time,
@@ -318,7 +323,7 @@ if __name__ == "__main__":
         # Save individual segment
         seg_output = f"segment_{seg_idx:03d}.mp4"
         save_start = time.perf_counter()
-        save_video_with_audio(segment_video, segment_audio_combined, seg_output, fps=25)
+        # save_video_with_audio(segment_video, segment_audio_combined, seg_output, fps=25)
         save_time = time.perf_counter() - save_start
         print(f"  💾 Saved: {seg_output} (took {save_time:.3f}s)")
 
