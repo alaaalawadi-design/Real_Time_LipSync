@@ -151,12 +151,12 @@ if __name__ == "__main__":
     # audio = np.load("data/tmp/tts_output.npy")
     # audio_1 = np.load("data/tmp/tts_log3.npy")
     # audio_2 = np.load("data/tmp/tts_log5.npy")
-    audio = np.load ("/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/data/ref_videos/Perfect_2_5_60s.npy")
+    audio = np.load ("/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/tts_log5.npy")
     # Convert to AudioSegments
     audio_seg_1 = stream_lipsync_app.numpy_to_audiosegment(audio)
     # audio_seg_2 = stream_lipsync_app.numpy_to_audiosegment(audio_1)
     # audio_seg_3 = stream_lipsync_app.numpy_to_audiosegment(audio_2)
-    
+
     print(f"Loaded audio segments:")
     print(f"  Audio 1: {len(audio_seg_1)}ms ({len(audio_seg_1)/1000:.2f}s)")
     # print(f"  Audio 2: {len(audio_seg_2)}ms ({len(audio_seg_2)/1000:.2f}s)")
@@ -175,13 +175,13 @@ if __name__ == "__main__":
     chunks_1 = stream_lipsync_app.split_audio_into_chunks(audio_seg_1, CHUNK_DURATION_MS)
     audio_segments.extend(chunks_1)
     
-    # print("\nAudio 2 chunks:")
-    # chunks_2 = stream_lipsync_app.split_audio_into_chunks(audio_seg_2, CHUNK_DURATION_MS)
-    # audio_segments.extend(chunks_2)
+    print("\nAudio 2 chunks:")
+    chunks_2 = stream_lipsync_app.split_audio_into_chunks(audio_seg_1, CHUNK_DURATION_MS)
+    audio_segments.extend(chunks_2)
     
-    # print("\nAudio 3 chunks:")
-    # chunks_3 = stream_lipsync_app.split_audio_into_chunks(audio_seg_3, CHUNK_DURATION_MS)
-    # audio_segments.extend(chunks_3)
+    print("\nAudio 3 chunks:")
+    chunks_3 = stream_lipsync_app.split_audio_into_chunks(audio_seg_1, CHUNK_DURATION_MS)
+    audio_segments.extend(chunks_3)
 
     print(f"\n{'=' * 80}")
     print(f"📊 TOTAL SEGMENTS TO PROCESS: {len(audio_segments)}")

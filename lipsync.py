@@ -217,6 +217,7 @@ class LipSync(Service):
             session_event.set()
 
     def _process_client_session(
+            
         self, input_queue: Queue[AudioType], output_queue: Queue, session_dir: Path, session_event: Event
     ):
         """
@@ -227,13 +228,14 @@ class LipSync(Service):
         encoder_thread = Thread(
             target=self._encoder_worker, args=(encode_queue, output_queue, session_dir, session_event)
         )
+
         encoder_thread.start()
 
         mic_enabled = False
         ref_idx = 0
 
-        # for _ in range(self.fps * 10):
-        #     ref_idx = self._insert_idle_frame(encode_queue, ref_idx, mic_enabled)
+        for _ in range(self.fps * 10):
+            ref_idx = self._insert_idle_frame(encode_queue, ref_idx, mic_enabled)
 
         # Note: No warmup here! It's already done.
         self.logger.info("Worker starting processing loop for client, ready for audio.")
@@ -261,7 +263,19 @@ class LipSync(Service):
 
                 t0 = perf_counter()
                 audio_segment = self.stream_lipsync_app.numpy_to_audiosegment(item, sample_rate=self.audio_sample_rate)
-                frames_generator = self.stream_lipsync_app.run(audio_segment)
+                # frames_generator = self.stream_lipsync_app.run(audio_segment)
+                self.logger.info(f"📍 BEFORE: ref_idx={ref_idx}, pipeline.fp={self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer}, MATCH={ref_idx == self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
+
+                # Force synchronization before processing
+                # self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer = ref_idx
+                # print(f"🔧 [SYNC] Set pipeline.frame_pointer = {ref_idx}")
+                self.logger.info(f"📍 AFTER: ref_idx={ref_idx}, pipeline.fp={self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer}, MATCH={ref_idx == self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
+
+                # We tell the pipeline to start generating from this frame.
+                frames_generator = self.stream_lipsync_app.run(
+                    audio_segment, 
+                    start_frame_pointer=ref_idx  # <-- NEW PARAMETER
+                )
 
                 for frames_batch, audio_chunk in frames_generator:
                     # === FASTER CTRL+C / SHUTDOWN CHECK ===
@@ -278,6 +292,12 @@ class LipSync(Service):
                     for frame_rgb, audio_slice in zip(frames_batch, audio_slices):
                         encode_queue.put((audio_slice, frame_rgb))
 
+# === FIX PART 2: Get the new pointer OUT ===
+                # After the loop, the pipeline's internal pointer is updated.
+                # We sync our loop's 'ref_idx' to match it.
+                ref_idx = self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer
+               
+               
                 elapsed_ms = (perf_counter() - t0) * 1_000
                 self.logger.debug(f"Processed chunk of len {len(audio_segment):.2f}ms in {elapsed_ms:.2f}ms")
 
@@ -290,10 +310,25 @@ class LipSync(Service):
         encoder_thread.join(timeout=1)
         self.logger.info(f"Client processing finished for {session_dir}.")
 
+    # def _insert_idle_frame(self, encode_queue: Queue, ref_idx: int, mic_enabled: bool = False):
+    #     # (This is your existing helper function, unchanged)
+    #     encode_queue.put((self.silent_audio, self.idle_frames[ref_idx]))
+        
+    #     return (ref_idx + 1) % len(self.idle_frames)
+
+
     def _insert_idle_frame(self, encode_queue: Queue, ref_idx: int, mic_enabled: bool = False):
-        # (This is your existing helper function, unchanged)
+        """Insert idle frame and keep pipeline frame_pointer synchronized"""
         encode_queue.put((self.silent_audio, self.idle_frames[ref_idx]))
-        return (ref_idx + 1) % len(self.idle_frames)
+        new_ref_idx = (ref_idx + 1) % len(self.idle_frames)
+        
+        # ✅ CRITICAL FIX: Sync pipeline frame pointer
+        self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer = new_ref_idx
+        self.logger.debug(f"🔵 [IDLE] ref_idx: {ref_idx} → {new_ref_idx}, pipeline.fp: {self.stream_lipsync_app.lipsync_block.pipeline.frame_pointer}")
+        
+        return new_ref_idx
+        
+
 
     def _encoder_worker(
         self, encode_queue: Queue[VideoType], output_queue: Queue, session_dir: Path, session_event: Event
@@ -444,11 +479,24 @@ def test_lipsync_fps(tmp_path: Path, wav_path: Path, device):
     print("Test finished.")
 
 
+
+
 if __name__ == "__main__":
     import torch
 
     test_lipsync_fps(
-        tmp_path=Path("./logs"),
-        wav_path=Path("/home/administrator/disk2/alaa/RT_LaSync/realtimelipsync/resources/tts/dina_dash_denoised.wav"),
+        tmp_path=Path("./out"),
+        wav_path=Path("/home/administrator/disk2/alaa/RT_LaSync/issue_wave.wav"),
         device=torch.device("cuda"),
     )
+
+
+
+
+
+
+
+
+
+
+

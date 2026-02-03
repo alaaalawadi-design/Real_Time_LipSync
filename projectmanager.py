@@ -18,6 +18,7 @@ class ProjectManager:
         self.intermediate_videos_dir = self.data_dir / "intermediate_videos"
         self._ensure_dirs() 
 
+
         # Specific file paths
         self.unet_config_path = self.base_dir / 'configs' / 'unet' / 'second_stage.yaml'
         self.inference_ckpt_path = self.models_dir / 'latentsync_unet.pt'

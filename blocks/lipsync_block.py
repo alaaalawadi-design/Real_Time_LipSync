@@ -92,12 +92,14 @@ class LibSyncBlock:
        
         self.cuda_graph = None
         self.graph_pool = None
-        
 
-#    detector_path=detector_path,
         image_processor = ImageProcessor(
-          resolution=256, device="cuda"
-        )
+            resolution=self.config.data.resolution , 
+            # <-- Use config resolution
+            device=device              
+                             )
+
+        # ================================================================
 
         self.pipeline = LipsyncPipeline(
             vae=vae,
@@ -170,65 +172,12 @@ class LibSyncBlock:
             guidance_scale=2,
             streaming_mode=True,
         )
+
         
         for frames, audio in frames_gen:
             pass  # Process all frames
             
         self.pipeline.reset_for_warmup()
-
-    # def warmup(self):
-    #     """
-    #     Warmup the pipeline with a dummy inference pass.
-    #     This eliminates cold-start latency on the first real request.
-    #     """
-    #     print(" Warming up lipsync pipeline...")
-
-    #     try:
-    #         sample_rate = 24000
-    #         duration_seconds = 3.64
-    #         dummy_audio = np.zeros(
-    #             int(sample_rate * duration_seconds), dtype=np.float32
-    #         )
-
-    #         dummy_audio_segment = AudioSegment(
-    #             (dummy_audio * 32767).astype(np.int16).tobytes(),
-    #             frame_rate=sample_rate,
-    #             sample_width=2,
-    #             channels=1,
-    #         )
-
-    #         warmup_video_path = Path("/tmp/warmup_dummy.mp4")
-    #         warmup_audio_path = Path("/tmp/warmup_audio.wav")
-
-    #         frames_gen = self.execute(
-    #             audio=dummy_audio_segment,
-    #             video_out_path=warmup_video_path,
-    #             tmp_audio_path=warmup_audio_path,
-    #             guidance_scale=2,
-    #             streaming_mode=True,
-    #         )
-
-    #         frame_count = 0
-    #         for frames, audio in frames_gen:  # FIX: Unpack tuple
-    #             frame_count += len(frames)
-    #             break
-
-    #         print(f" Warmup complete. Generated {frame_count} dummy frames.")
-
-    #         # Use the warmup-specific reset
-    #         self.pipeline.reset_for_warmup()
-    #         # self.pipeline.frame_pointer = 0  # Explicitly set to 0
-
-    #         # Cleanup temp files
-    #         try:
-    #             if warmup_audio_path.exists():
-    #                 warmup_audio_path.unlink()
-    #         except Exception:
-    #             pass
-
-    #     except Exception as e:
-    #         print(f" Warmup setup failed: {e}")
-    #         print("First inference may be slower than expected.")
 
     def execute(
         self,
@@ -238,10 +187,14 @@ class LibSyncBlock:
         guidance_scale,
         streaming_mode=True,
         use_audio_context=True,  # NEW: Enable context buffering
-
+        start_frame_pointer=None,  # <-- ADD THIS NEW PARAMETER
     ):
         #  reset first-chunk flag before each new audio inference
         # self.pipeline.reset_for_new_audio()
+
+        # === FIX PART 3: Set the pipeline's pointer ===
+        if start_frame_pointer is not None:
+            self.pipeline.set_pointer(start_frame_pointer)
 
         frames_generator = self.pipeline(
             audio=audio,

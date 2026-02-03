@@ -1439,27 +1439,88 @@ class LipsyncPipeline(DiffusionPipeline):
                     self.all_affine_matrices[start:]
                     + self.all_affine_matrices[:actual_end]
                 )
+        # else:
+        #     # Need more frames than available - proper looping
+        #     full_cycles = required_frames // total_frames
+        #     remaining_frames = required_frames % total_frames
+
+        #     # Properly cycle all data
+        #     self.faces = torch.cat(
+        #         [self.all_faces] * full_cycles + [self.all_faces[:remaining_frames]],
+        #         dim=0,
+        #     )
+        #     self.original_video_frames = np.concatenate(
+        #         [self.all_original_video_frames] * full_cycles
+        #         + [self.all_original_video_frames[:remaining_frames]],
+        #         axis=0,
+        #     )
+
+        #     # Properly cycle geometry data
+        #     self.boxes = []
+        #     self.affine_matrices = []
+        #     for _ in range(full_cycles):
+        #         self.boxes.extend(self.all_boxes)
+        #         self.affine_matrices.extend(self.all_affine_matrices)
+        #     self.boxes.extend(self.all_boxes[:remaining_frames])
+        #     self.affine_matrices.extend(self.all_affine_matrices[:remaining_frames])
+
+
         else:
             # Need more frames than available - proper looping
-            full_cycles = required_frames // total_frames
-            remaining_frames = required_frames % total_frames
+            # ✅ FIX: Start from 'start' position and wrap around correctly
+            
+            actual_start = start % total_frames
+            
 
-            # Properly cycle all data
-            self.faces = torch.cat(
-                [self.all_faces] * full_cycles + [self.all_faces[:remaining_frames]],
-                dim=0,
-            )
-            self.original_video_frames = np.concatenate(
-                [self.all_original_video_frames] * full_cycles
-                + [self.all_original_video_frames[:remaining_frames]],
-                axis=0,
-            )
+            print(f"🎬 [SET_REF_VIDEO_DATA]")
+            print(f"   start={start}, end={end}, required={required_frames}")
+            print(f"   actual_start={actual_start}, total_frames={total_frames}")
+            
 
-            # Properly cycle geometry data
-            self.boxes = []
-            self.affine_matrices = []
-            for _ in range(full_cycles):
-                self.boxes.extend(self.all_boxes)
-                self.affine_matrices.extend(self.all_affine_matrices)
-            self.boxes.extend(self.all_boxes[:remaining_frames])
-            self.affine_matrices.extend(self.all_affine_matrices[:remaining_frames])
+            
+            # Split into: [start:end_of_ref] + [0:start] repeated + [0:remaining]
+            first_part_len = total_frames - actual_start  # From start to end of reference
+            
+            if required_frames <= first_part_len:
+                # Simple case: all frames from one segment
+                end_pos = actual_start + required_frames
+                self.faces = self.all_faces[actual_start:end_pos]
+                self.original_video_frames = self.all_original_video_frames[actual_start:end_pos]
+                self.boxes = self.all_boxes[actual_start:end_pos]
+                self.affine_matrices = self.all_affine_matrices[actual_start:end_pos]
+            else:
+                # Complex case: wrap around
+                # Part 1: from actual_start to end
+                faces_parts = [self.all_faces[actual_start:]]
+                frames_parts = [self.all_original_video_frames[actual_start:]]
+                boxes_parts = [self.all_boxes[actual_start:]]
+                affines_parts = [self.all_affine_matrices[actual_start:]]
+                
+                remaining = required_frames - first_part_len
+                
+                # Part 2: complete cycles from 0
+                full_cycles = remaining // total_frames
+                for _ in range(full_cycles):
+                    faces_parts.append(self.all_faces)
+                    frames_parts.append(self.all_original_video_frames)
+                    boxes_parts.extend(self.all_boxes)
+                    affines_parts.extend(self.all_affine_matrices)
+                
+                # Part 3: partial cycle
+                final_remaining = remaining % total_frames
+                if final_remaining > 0:
+                    faces_parts.append(self.all_faces[:final_remaining])
+                    frames_parts.append(self.all_original_video_frames[:final_remaining])
+                    boxes_parts.extend(self.all_boxes[:final_remaining])
+                    affines_parts.extend(self.all_affine_matrices[:final_remaining])
+                
+                # Concatenate
+                self.faces = torch.cat(faces_parts, dim=0)
+                self.original_video_frames = np.concatenate(frames_parts, axis=0)
+                self.boxes = boxes_parts
+                self.affine_matrices = affines_parts
+
+                            # At the end, verify alignment
+            print(f"   Extracted {len(self.faces)} faces starting from frame {actual_start}")
+            print(f"   Geometry: {len(self.boxes)} boxes, {len(self.affine_matrices)} affines")
+            print(f"   First box from reference frame: {actual_start}")

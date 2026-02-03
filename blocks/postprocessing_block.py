@@ -16,7 +16,8 @@ class PostProcessingBlock:
         self.overlay_background(output_file, background_paths, save_dir)
 
     def run_ffmpeg_command(self, command):
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(command, check=True)
 
     def transcode_video(self, video_path):
         output_filename = f"{os.path.splitext(video_path)[0]}_standard.mp4"
